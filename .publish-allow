@@ -1,0 +1,7 @@
+# publish-sync.sh: one extended regex per line; a content line matching one is not a sweep hit.
+# The guest networks vm-bake itself names as its defaults and in its tutorials (switch0
+# 172.16.100.0/24, switch1 172.16.101.0/24; VM_BAKE_BUILDER_ADDRESS, VM_BAKE_FIRSTBOOT_ADDRESS):
+# addresses behind a bridge of the host that runs the tool, the same on every installation.
+(^|[^0-9.])172\.16\.(100|101)\.[0-9]+
+# a test fixture: an address that is none (octet 301), refused by the check under test
+^main:vm-bake-unit-test\.sh:[0-9]+:.*172\.16\.301\.

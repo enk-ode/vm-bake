@@ -34,3 +34,12 @@ of its plan.
 A development install is a wrapper that execs this checkout:
 
     make PREFIX=$HOME install        -> ~/bin/vm-bake
+
+The suites change the sandbox database only through the API: a pin with
+`setintp`/`unsetintp`, a variable with `setenv`/`unsetenv`, a record with the
+command that owns it (`image record place`, `template home add`, `guest
+hostkey drop`). Nothing in a test writes into `.env/`, `template/`, `image/`,
+`guest/` or `.tmp/` by hand; a plan is read by pinning the batch concerned
+to `cat` (`setintp <stem> cat`), not by editing its interpreter file. The one
+exception is what no API can produce: a database broken on purpose, a
+default taken away, a record of an older layout.

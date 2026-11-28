@@ -1,0 +1,2 @@
+0
+# @summary pkg's DEBUG_LEVEL for 'image pkg install' (0 to 4). What pkg says during the install -- every try with its time, the progress, the error lines -- lands in /var/log/vm-bake/pkg-install.log where the install runs, the builder or the host; level 1 adds pkg's own account of each fetch (the URL, the options, a resume), for a bake whose fetches break off. 0 is the quiet default. The builder's log: vm-bake guest log show <builder> pkg-install.

@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the guests (guest view scratch mount), pinned to sudo sh: the nullfs and unionfs mounts of a database's .tmp and .log into the view need root. Inspect first: vm-bake setintp guest_view_scratch_mount cat.

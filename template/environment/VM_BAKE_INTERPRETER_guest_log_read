@@ -1,0 +1,2 @@
+sh
+# Act terminal guest log read, pinned to sh: it reads the host's vm-bhyve.log and, over ssh, the log sources of the guest.

@@ -96,7 +96,7 @@ __hostkey_name_valid1() {
 # @see     hostkey add
 #@end
 __hostkey_check_absent1() {
-	if test ! -e "$VM_BAKE_BASE/hostkey/$1/key"; then
+	if test ! -e "$VM_BAKE_BASE/hostkey/$1/key.pub"; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "hostkey name $1 is free")"
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "hostkey $1 is already kept (hostkey list, hostkey drop $1)")"
@@ -105,14 +105,14 @@ __hostkey_check_absent1() {
 
 #@help __hostkey_check1
 # @command hostkey check <name>
-# @summary The ssh host key is kept in the database (hostkey/<name>/key): a comment line, else an error line
+# @summary The ssh host key is kept in the database (hostkey/<name>/key.pub, its public half and record): a comment line, else an error line
 # @group   hostkey
 # @internal
 # @see     hostkey drop
 # @see     guest hostkey use
 #@end
 __hostkey_check1() {
-	if test -e "$VM_BAKE_BASE/hostkey/$1/key"; then
+	if test -e "$VM_BAKE_BASE/hostkey/$1/key.pub"; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "hostkey $1 is kept")"
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "unknown hostkey $1 (hostkey create $1, or hostkey list)")"
@@ -164,35 +164,37 @@ __hostkey_key_valid1() {
 
 #@help _hostkey_make1
 # @command hostkey make <name>
-# @summary Act terminal: the record hostkey/<name>/ with a new ed25519 key pair made by ssh-keygen without a passphrase (key 0600, key.pub 0644) and the date beside it; a key already there is left alone and an error -- 'hostkey check absent' has seen that it is not
+# @summary Act terminal: a new ed25519 key pair made by ssh-keygen without a passphrase -- the private half in the secret tree beside the database (.secret/<database>/hostkey/<name>/key, 0600, never part of a view), the public half as the record hostkey/<name>/key.pub (0644) with the date beside it; a key already there is left alone and an error -- 'hostkey check absent' has seen that it is not
 # @group   hostkey
 # @internal
 # @see     hostkey create
 #@end
 _hostkey_make1() {
-	local rec="$VM_BAKE_BASE/hostkey/$1" stamp=""
+	local rec="$VM_BAKE_BASE/hostkey/$1" sec="$(secret_dir)/hostkey/$1" stamp=""
 	stamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 	printf '%s\n' "$MODIFY_DIR_CREATE '$rec' && $MODIFY_FILE_PERMS 0700 '$rec'"
-	printf '%s\n' "test ! -f '$rec/key' || { printf '# Error: hostkey %s is already there\\n' '$1' >&2; exit 1; }"
-	printf '%s\n' "ssh-keygen -q -t ed25519 -N '' -C $(sq "vm-bake hostkey $1") -f '$rec/key' || exit 1"
+	secret_tree_line hostkey "$1"
+	printf '%s\n' "test ! -f '$sec/key' && test ! -f '$rec/key.pub' || { printf '# Error: hostkey %s is already there\\n' '$1' >&2; exit 1; }"
+	printf '%s\n' "ssh-keygen -q -t ed25519 -N '' -C $(sq "vm-bake hostkey $1") -f '$sec/key' && mv '$sec/key.pub' '$rec/key.pub' || exit 1"
 	printf '%s\n' "printf '%s\\n' '$stamp' > '$rec/created'"
-	printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$rec/key' '$rec/created' && $MODIFY_FILE_PERMS 0644 '$rec/key.pub'"
+	printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$sec/key' '$rec/created' && $MODIFY_FILE_PERMS 0644 '$rec/key.pub'"
 	printf '%s\n' "printf '# hostkey %s: %s\\n' '$1' \"\$(ssh-keygen -l -f '$rec/key.pub' | cut -d' ' -f2)\" >&2"
 }
 
 #@help _hostkey_place2
 # @command hostkey place <name> <path>
-# @summary Act terminal: the record hostkey/<name>/ with the key pair copied from the path (key 0600, key.pub 0644) and the date beside it; a key already there is left alone and an error
+# @summary Act terminal: the key pair copied from the path -- the private half into the secret tree beside the database (.secret/<database>/hostkey/<name>/key, 0600), the public half as the record hostkey/<name>/key.pub (0644) with the date beside it; a key already there is left alone and an error
 # @group   hostkey
 # @internal
 # @see     hostkey add
 #@end
 _hostkey_place2() {
-	local rec="$VM_BAKE_BASE/hostkey/$1" stamp=""
+	local rec="$VM_BAKE_BASE/hostkey/$1" sec="$(secret_dir)/hostkey/$1" stamp=""
 	stamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
 	printf '%s\n' "$MODIFY_DIR_CREATE '$rec' && $MODIFY_FILE_PERMS 0700 '$rec'"
-	printf '%s\n' "test ! -f '$rec/key' || { printf '# Error: hostkey %s is already there\\n' '$1' >&2; exit 1; }"
-	printf '%s\n' "install -m 600 $(sq "$2") '$rec/key' && install -m 644 $(sq "$2.pub") '$rec/key.pub' || exit 1"
+	secret_tree_line hostkey "$1"
+	printf '%s\n' "test ! -f '$sec/key' && test ! -f '$rec/key.pub' || { printf '# Error: hostkey %s is already there\\n' '$1' >&2; exit 1; }"
+	printf '%s\n' "install -m 600 $(sq "$2") '$sec/key' && install -m 644 $(sq "$2.pub") '$rec/key.pub' || exit 1"
 	printf '%s\n' "printf '%s\\n' '$stamp' > '$rec/created'"
 	printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$rec/created'"
 	printf '%s\n' "printf '# hostkey %s: %s from %s\\n' '$1' \"\$(ssh-keygen -l -f '$rec/key.pub' | cut -d' ' -f2)\" $(sq "$2") >&2"
@@ -200,14 +202,69 @@ _hostkey_place2() {
 
 #@help _hostkey_remove1
 # @command hostkey remove <name>
-# @summary Act terminal: the record hostkey/<name>/ removed with both halves of the key
+# @summary Act terminal: the record hostkey/<name>/ removed, and the private half with it from the secret tree
 # @group   hostkey
 # @internal
 # @see     hostkey drop
 #@end
 _hostkey_remove1() {
-	printf '%s\n' "rm -rf '$VM_BAKE_BASE/hostkey/$1'"
+	printf '%s\n' "rm -rf '$VM_BAKE_BASE/hostkey/$1' '$(secret_dir)/hostkey/$1'"
 	emit_note "hostkey $1: removed from the database"
+}
+
+#@help _hostkey_secret_adopt0
+# @command hostkey secret adopt
+# @summary Act terminal: the secret tree under its earlier name (<database>.secret) moved to .secret/<database>, the directory .secret made 0700; refused when the new place exists already
+# @group   hostkey
+# @internal
+# @see     hostkey secret ensure
+#@end
+_hostkey_secret_adopt0() {
+	local base="" sec="$(secret_dir)"
+	base=$(cd "$VM_BAKE_BASE" 2>/dev/null && pwd -P) || base="$VM_BAKE_BASE"
+	printf '%s\n' "test ! -e '$sec' || { printf '# Error: the secret tree %s exists already, %s stays\\n' '$sec' '$base.secret' >&2; exit 1; }"
+	printf '%s\n' "install -d -m 700 '${sec%/*}' && mv '$base.secret' '$sec' || exit 1"
+	emit_note "secret tree moved to $sec"
+}
+
+#@help ___hostkey_secret_ensure0
+# @command hostkey secret ensure
+# @summary The private half of every ssh host key lies in the secret tree beside the database (.secret/<database>/hostkey/<name>/key), where no view of a guest reaches it: a tree under the earlier name (<database>.secret) is taken over first ('hostkey secret adopt'), then one 'hostkey secret move' per key whose private half still lies in its record (read at generation time; a database from before the secret tree); nothing to do is a comment line. 'environment init' ends with it, so a database moves its keys with the call every upgrade needs
+# @group   hostkey
+# @example vm-bake hostkey secret ensure
+# @see     hostkey secret move
+# @see     hostkey secret adopt
+# @see     environment init
+# @see     template home add
+#@end
+___hostkey_secret_ensure0() {
+	local d="" n=0 base=""
+	base=$(cd "$VM_BAKE_BASE" 2>/dev/null && pwd -P) || base="$VM_BAKE_BASE"
+	if test -d "$base.secret"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey secret adopt"
+		n=1
+	fi
+	for d in "$VM_BAKE_BASE"/hostkey/*/; do
+		test -f "$d/key" || continue
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey secret move $(sq "$(basename "$d")")"
+		n=$((n + 1))
+	done
+	test "$n" -gt 0 || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'hostkey secret: no private half lies in the database'"
+}
+
+#@help _hostkey_secret_move1
+# @command hostkey secret move <name>
+# @summary Act terminal: the private half of the key moved from its record (hostkey/<name>/key) into the secret tree (.secret/<database>/hostkey/<name>/key, 0600, every directory 0700); a private half already there is left alone and an error
+# @group   hostkey
+# @internal
+# @see     hostkey secret ensure
+#@end
+_hostkey_secret_move1() {
+	local rec="$VM_BAKE_BASE/hostkey/$1" sec="$(secret_dir)/hostkey/$1"
+	secret_tree_line hostkey "$1"
+	printf '%s\n' "test ! -e '$sec/key' || { printf '# Error: hostkey %s has a private half in the secret tree already\\n' '$1' >&2; exit 1; }"
+	printf '%s\n' "mv '$rec/key' '$sec/key' && $MODIFY_FILE_PERMS 0600 '$sec/key' || exit 1"
+	emit_note "hostkey $1: private half moved to $sec"
 }
 
 #@help _hostkey_list0
@@ -238,6 +295,23 @@ _hostkey_list0() {
 	test "$n" -gt 0 || printf '%s\n' "#   (none)"
 }
 
+#@help _hostkey_show1
+# @command hostkey show <name>
+# @summary The public half of one ssh host key, as one line '<type> <key>' and nothing else -- what a known_hosts line or another machine's list of admitted keys is made from; an unknown name is a note on stderr and no line
+# @group   hostkey
+# @example vm-bake hostkey show moesia
+# @see     hostkey list
+# @see     guest show
+#@end
+_hostkey_show1() {
+	local pub="$VM_BAKE_BASE/hostkey/$1/key.pub" kind="" key="" rest=""
+	if IFS=' ' read -r kind key rest 2>/dev/null < "$pub" && test -n "$key"; then
+		printf '%s %s\n' "$kind" "$key"
+	else
+		printf '# hostkey %s is not kept (hostkey list)\n' "$1" >&2
+	fi
+}
+
 #@help ___hostkey_dump_all0
 # @command hostkey dump all
 # @summary Every ssh host key record as replay lines, one 'hostkey dump record' per record, no records a comment -- the dump's witness of the keys (name, created); the keys themselves travel in the export bundle, not in the dump
@@ -249,7 +323,7 @@ _hostkey_list0() {
 ___hostkey_dump_all0() {
 	local d="" n=0
 	for d in "$VM_BAKE_BASE"/hostkey/*/; do
-		test -e "$d/key" || continue
+		test -e "$d/key.pub" || continue
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey dump record $(sq "$(basename "$d")")"
 		n=$((n + 1))
 	done

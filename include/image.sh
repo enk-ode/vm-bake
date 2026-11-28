@@ -271,7 +271,7 @@ __image_check_pkgbase_place0() {
 
 #@help ___image_base_content_release1
 # @command image base content release <image>
-# @summary The pkgbase install: the signing keys into the image, 'pkg -r' with FreeBSD-set-minimal, the GENERIC kernel, FreeBSD-ssh and pkg (ABI and OSVERSION from the template's release), the host's repository configuration, the EFI loader into the system partition, loader.conf and fstab
+# @summary The pkgbase install: the signing keys into the image, 'pkg -r' with FreeBSD-set-minimal, the GENERIC kernel, FreeBSD-ssh, FreeBSD-ntp and pkg (ABI and OSVERSION from the template's release), the host's repository configuration, the EFI loader into the system partition, loader.conf and fstab
 # @group   image
 # @internal
 # @see     image base content
@@ -341,6 +341,10 @@ ___image_burn1() {
 	test -z "$ports" || test "$VM_BAKE_BAKE_IN" != builder || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image port build $(sq "$1")" "\"\$VM_BAKE_CONTEXT_SCRIPT\" image port install $(sq "$1")"
 	test -z "$ports" || test "$VM_BAKE_BAKE_IN" = builder || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image burn: ports build in the builder only (image builder use): $(printf '%s' "$ports" | tr '\n' ' ')")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image rc write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image zone write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image ntp write $(sq "$1")"
+	! awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'print cups' || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image print write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image log write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image env write $(sq "$1")"
 	test -z "$(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image daemon write $(sq "$1")"
 	test -z "$(awk -v base="$VM_BAKE_BASE" -v family=file -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image file stage $(sq "$1")" "\"\$VM_BAKE_CONTEXT_SCRIPT\" image file write $(sq "$1")"
@@ -423,20 +427,55 @@ ___image_seal1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image lock drop"
 }
 
-#@help ___image_drop1
+#@help __image_drop1
 # @command image drop <image>
-# @summary Remove an image: it has a record; unmounted and detached on the host if it still is, its dataset destroyed (a guest cloned from it makes zfs refuse), the record removed, the bake lock dropped when it is this image's
+# @summary Remove an image: by where its disk hangs (read at generation time) rewrite to 'image drop builder' -- the builder guest VM_BAKE_BUILDER is running (vm-bhyve's run.lock) and its configuration names this image's disk0.img as disk1, the bake broke off in the builder and bhyve holds the disk open (zfs destroy: dataset is busy, 16.11.) -- or else to 'image drop host'
 # @group   image
+# @env     VM_BAKE_BUILDER  the builder guest
+# @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where run.lock and the builder's configuration lie
+# @env     VM_BAKE_IMAGE_DIR  the image's directory, named in the builder's disk1 line
 # @example vm-bake image drop freebsd-dev-20261101
 # @see     image list
+# @see     image drop host
+# @see     image drop builder
 # @see     image make freebsd
 #@end
-___image_drop1() {
+__image_drop1() {
+	local g="$VM_BAKE_BUILDER" where=host
+	if test -e "$VM_BAKE_GUEST_DIR/$g/run.lock" && grep -qF "disk1_name=\"$VM_BAKE_IMAGE_DIR/$1/disk0.img\"" "$VM_BAKE_GUEST_DIR/$g/$g.conf" 2>/dev/null; then where=builder; fi
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image drop $where $(sq "$1")"
+}
+
+#@help ___image_drop_host1
+# @command image drop host <image>
+# @summary Remove an image whose disk nothing holds: it has a record; unmounted and detached on the host if it still is, its dataset destroyed (a guest cloned from it makes zfs refuse), the record removed, the bake lock dropped when it is this image's
+# @group   image
+# @internal
+# @see     image drop
+# @see     image drop builder
+#@end
+___image_drop_host1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check record $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image disk release $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image dataset destroy $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image record remove $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image lock release $(sq "$1")"
+}
+
+#@help ___image_drop_builder1
+# @command image drop builder <image>
+# @summary Remove an image whose disk the running builder holds -- a bake that broke off there never ran 'image close builder': it has a record; the builder is stopped from the host ('guest stop': ACPI shutdown, the wait for its bhyve process, the vm instance released) -- a bake that died with the network leaves a builder that answers no ssh, so nothing reaches into it, the mounts in it go down with it and the disk goes with the image -- then 'image drop host'
+# @group   image
+# @internal
+# @see     image drop
+# @see     image drop host
+# @see     guest stop
+# @env     VM_BAKE_BUILDER  the builder guest, stopped from the host
+#@end
+___image_drop_builder1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check record $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest stop $(sq "$VM_BAKE_BUILDER")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image drop host $(sq "$1")"
 }
 
 #@help ___image_prune0
@@ -467,16 +506,25 @@ $img"
 
 #@help __image_check_pins0
 # @command image check pins
-# @summary The content terminals are pinned where VM_BAKE_BAKE_IN says: by its value rewrite to 'image check pins host' or 'image check pins builder'; any other value is an error line. The pins are read when a step acts, so a pull that brings a new content terminal leaves it on the profile's sudo sh until 'image builder use' runs again -- the check stops a bake before such an act writes into a path the host has not mounted
+# @summary The content terminals are pinned where VM_BAKE_BAKE_IN says: first every variable the database's profile ships (template/environment/VM_BAKE_PROFILE_<PROFILE>, read at generation time) is installed in .env/default -- a pull that brings a new variable or content terminal leaves it uninstalled until 'environment init', the terminal then falls back to the class default cat and only displays its script, a variable is unset in the generator (14.11., image cache mount: VM_BAKE_DISTFILES 'parameter not set', the mount displayed, not made) -- the missing names are one error line naming 'environment init'; then by its value rewrite to 'image check pins host' or 'image check pins builder'; any other value is an error line
 # @group   image
 # @internal
 # @see     image make freebsd from
 # @see     image burn
 # @see     image builder use
 # @see     image builder leave
+# @see     environment init
+# @see     profile show
 # @env     VM_BAKE_BAKE_IN  the place: host or builder
+# @env     VM_BAKE_TEMPLATE_DIR  the shipped profiles: environment/VM_BAKE_PROFILE_<PROFILE>
 #@end
 __image_check_pins0() {
+	local f="" v="" missing=""
+	for f in "$VM_BAKE_BASE"/.env/default/VM_BAKE_PROFILE_*; do
+		test -f "$f" || continue
+		for v in $(head -1 "$VM_BAKE_TEMPLATE_DIR/environment/${f##*/}" 2>/dev/null); do test -f "$VM_BAKE_BASE/.env/default/$v" || missing="$missing $v"; done
+	done
+	test -z "$missing" || { printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image check pins: these shipped variables are not installed:$missing -- run 'environment init' (a pull that brings a new variable leaves it uninstalled: a content terminal among them would only display its script, a variable is unset in the generator)")"; return 0; }
 	case "$VM_BAKE_BAKE_IN" in
 		host|builder) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check pins $VM_BAKE_BAKE_IN" ;;
 		*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image check pins: VM_BAKE_BAKE_IN is '$VM_BAKE_BAKE_IN' (host | builder: image builder use, image builder leave)")" ;;
@@ -485,7 +533,7 @@ __image_check_pins0() {
 
 #@help __image_check_pins_builder0
 # @command image check pins builder
-# @summary The builder branch of 'image check pins' (VM_BAKE_BAKE_IN=builder): every one of the twenty-two content terminals is pinned to the builder's ssh line as 'image builder use' spells it now (the pins read at generation time from the environment, VM_BAKE_INTERPRETER_<terminal>) -- a comment line, else an error line naming the strays and 'image builder use'
+# @summary The builder branch of 'image check pins' (VM_BAKE_BAKE_IN=builder): every one of the twenty-six content terminals is pinned to the builder's ssh line as 'image builder use' spells it now (the pins read at generation time from the environment, VM_BAKE_INTERPRETER_<terminal>) -- a comment line, else an error line naming the strays and 'image builder use'
 # @group   image
 # @internal
 # @see     image check pins
@@ -500,14 +548,14 @@ __image_check_pins0() {
 #@end
 __image_check_pins_builder0() {
 	local key="$VM_BAKE_HOST_KEY" f="" ssh="" pin="" bad=""
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	ssh="ssh -p $VM_BAKE_SSH_PORT -i ${key%.pub} -o UserKnownHostsFile=$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 $VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS doas sh"
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		eval "pin=\${VM_BAKE_INTERPRETER_$f:-}"
 		test "$pin" = "$ssh" || bad="$bad $f"
 	done
 	if test -z "$bad"; then
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'image check pins: the twenty-two content terminals are pinned into the builder'"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'image check pins: the twenty-six content terminals are pinned into the builder'"
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image check pins: VM_BAKE_BAKE_IN is builder, but these content terminals are not pinned to the builder's ssh line:$bad -- run 'image builder use' again (a pull that brings a new content terminal leaves it on the profile's pin)")"
 	fi
@@ -525,7 +573,7 @@ __image_check_pins_builder0() {
 #@end
 __image_check_pins_host0() {
 	local f="" pin="" bad=""
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		eval "pin=\${VM_BAKE_INTERPRETER_$f:-}"
 		case "$pin" in "ssh "*) bad="$bad $f" ;; esac
 	done
@@ -538,7 +586,7 @@ __image_check_pins_host0() {
 
 #@help ___image_builder_use0
 # @command image builder use
-# @summary Bake in the builder guest from now on: VM_BAKE_BAKE_IN=builder, and the content terminals (disk mount, keys, pkg base, repo, boot, pkg install, rc, user, view, root lock, doas, ssh, pkg report, disk unmount) pinned to 'ssh -p VM_BAKE_SSH_PORT -i <key> VM_BAKE_BUILDER_USER@VM_BAKE_BUILDER_ADDRESS doas sh' -- one setintp line each, so the pins are seen. Run it again after a pull that brings a new content terminal: it would sit on the profile's sudo sh, and every bake step checks the pins first (image check pins) and names the strays
+# @summary Bake in the builder guest from now on: VM_BAKE_BAKE_IN=builder, and the content terminals (disk mount, keys, pkg base, repo, boot, pkg install, rc, log, user, view, root lock, doas, ssh, pkg report, disk unmount) pinned to 'ssh -p VM_BAKE_SSH_PORT -i <key> VM_BAKE_BUILDER_USER@VM_BAKE_BUILDER_ADDRESS doas sh' -- one setintp line each, so the pins are seen. Run it again after a pull that brings a new content terminal: it would sit on the profile's sudo sh, and every bake step checks the pins first (image check pins) and names the strays
 # @group   image
 # @example vm-bake image builder use
 # @see     image builder leave
@@ -551,10 +599,10 @@ __image_check_pins_host0() {
 #@end
 ___image_builder_use0() {
 	local key="$VM_BAKE_HOST_KEY" f="" ssh=""
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	ssh="ssh -p $VM_BAKE_SSH_PORT -i ${key%.pub} -o UserKnownHostsFile=$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 $VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS doas sh"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" setenv VM_BAKE_BAKE_IN builder"
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" setintp $f $(sq "$ssh")"
 	done
 }
@@ -569,7 +617,7 @@ ___image_builder_use0() {
 ___image_builder_leave0() {
 	local f=""
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" setenv VM_BAKE_BAKE_IN host"
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" unsetintp $f"
 	done
 }
@@ -586,6 +634,7 @@ ___image_builder_leave0() {
 ___image_builder_start1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$VM_BAKE_BUILDER")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check stopped $(sq "$VM_BAKE_BUILDER")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest switch ensure $(sq "$VM_BAKE_BUILDER")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image builder conf write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest start $(sq "$VM_BAKE_BUILDER")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image builder wait"
@@ -727,7 +776,7 @@ __image_check_lock1() {
 
 #@help __image_check_users1
 # @command image check users <image>
-# @summary Every user line of the image's template resolves: a uid 'host' names a user of this host, and when there are users the key file VM_BAKE_HOST_KEY is readable: a comment line, else an error line
+# @summary Every user line of the image's template resolves: a uid 'host' names a user of this host, and when there are users the key file VM_BAKE_HOST_KEY is readable and every line of it a key or a comment (authorized_keys form, one key per line -- a stray line in the file broke the cloud-init seed, 19.11.): a comment line, else an error line
 # @group   image
 # @internal
 # @see     image burn
@@ -744,7 +793,7 @@ __image_check_users1() {
 		cur=$p; n=$((n + 1))
 	done
 	lines=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	IFS='
 '; set -- $lines; IFS='
 '
@@ -753,10 +802,11 @@ __image_check_users1() {
 		test "$s" != host || id -u "$u" > /dev/null 2>&1 || ok=no
 	done
 	test -z "$lines" || test -r "$key" || ok=no
+	test -z "$lines" || ! grep -Eqv '^[[:space:]]*(#|$|ssh-|ecdsa-|sk-)' "$key" 2>/dev/null || ok=no
 	if test "$ok" = yes; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "image $name: users resolve ($(printf '%s' "$lines" | tr '\n' ';'))")"
 	else
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image burn: a user of $name does not resolve (uid host without a host user, or key file $key unreadable: setenv VM_BAKE_HOST_KEY <path>)")"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image burn: a user of $name does not resolve (uid host without a host user, or key file $key unreadable or holding a line that is no key -- one key per line, comments with #: setenv VM_BAKE_HOST_KEY <path>)")"
 	fi
 }
 
@@ -957,19 +1007,22 @@ _image_disk_attach1() {
 
 #@help _image_disk_partition1
 # @command image disk partition <image>
-# @summary Act terminal (root): the md of disk0.img found by its path (mdconfig -lv), GPT, an EFI system partition of 260M labelled <image>-efi, the rest a freebsd-ufs partition labelled <image>-root (the labels fstab and the loader use in every guest of this image)
+# @summary Act terminal (root): the md of disk0.img found by its path (mdconfig -lv), GPT, an EFI system partition of 260M labelled <image>-efi, a freebsd-swap partition of VM_BAKE_SWAP_SIZE labelled <image>-swap (the dump device: a panic of a guest lands in /var/crash at the next boot, image log write turns it on), the rest a freebsd-ufs partition labelled <image>-root (the labels fstab and the loader use in every guest of this image)
 # @group   image
 # @internal
 # @see     image create release
+# @see     image log write
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_SWAP_SIZE  the swap partition, large enough for a minidump of the template's memory
 #@end
 _image_disk_partition1() {
 	local img="$VM_BAKE_IMAGE_DIR/$1/disk0.img"
 	printf '%s\n' "md=\$(mdconfig -lv | awk -v f='$img' '\$4 == f { print \$1; exit }'); test -n \"\$md\" || { printf '# Error: %s is not attached\\n' '$img' >&2; exit 1; }"
 	printf '%s\n' "gpart create -s gpt \"\$md\" || exit 1"
 	printf '%s\n' "gpart add -t efi -s 260M -a 1m -l '$1-efi' \"\$md\" || exit 1"
+	printf '%s\n' "gpart add -t freebsd-swap -s '$VM_BAKE_SWAP_SIZE' -a 1m -l '$1-swap' \"\$md\" || exit 1"
 	printf '%s\n' "gpart add -t freebsd-ufs -a 1m -l '$1-root' \"\$md\" || exit 1"
-	printf '%s\n' "printf '# image %s: GPT on %s, %s-efi and %s-root\\n' '$1' \"\$md\" '$1' '$1' >&2"
+	printf '%s\n' "printf '# image %s: GPT on %s, %s-efi, %s-swap (%s) and %s-root\\n' '$1' \"\$md\" '$1' '$1' '$VM_BAKE_SWAP_SIZE' '$1' >&2"
 }
 
 #@help _image_disk_format1
@@ -1052,7 +1105,7 @@ _image_keys_write1() {
 
 #@help _image_pkg_base3
 # @command image pkg base <image> <abi> <osversion>
-# @summary Act terminal (root, host or builder): 'pkg -r <mnt>' installs FreeBSD-set-minimal, FreeBSD-kernel-generic, FreeBSD-ssh (sshd is not in the minimal set) and pkg from the repositories configured where it runs, the ABI and OSVERSION pinned to the template's release (IGNORE_OSVERSION, ASSUME_ALWAYS_YES); pkg refuses this at securelevel 1 or higher (pkgbase carries schg files), hence the builder
+# @summary Act terminal (root, host or builder): 'pkg -r <mnt>' installs FreeBSD-set-minimal, FreeBSD-kernel-generic, FreeBSD-ssh, FreeBSD-ntp (neither sshd nor ntpd is in the minimal set; every guest keeps the host's clock, image ntp write) and pkg from the repositories configured where it runs, the ABI and OSVERSION pinned to the template's release (IGNORE_OSVERSION, ASSUME_ALWAYS_YES); pkg refuses this at securelevel 1 or higher (pkgbase carries schg files), hence the builder
 # @group   image
 # @internal
 # @see     image base content release
@@ -1060,7 +1113,7 @@ _image_keys_write1() {
 #@end
 _image_pkg_base3() {
 	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt"
-	printf '%s\n' "pkg -r '$mnt' -o ABI=$(sq "$2") -o OSVERSION=$(sq "$3") -o IGNORE_OSVERSION=yes -o ASSUME_ALWAYS_YES=yes install FreeBSD-set-minimal FreeBSD-kernel-generic FreeBSD-ssh pkg || exit 1"
+	printf '%s\n' "pkg -r '$mnt' -o ABI=$(sq "$2") -o OSVERSION=$(sq "$3") -o IGNORE_OSVERSION=yes -o ASSUME_ALWAYS_YES=yes install FreeBSD-set-minimal FreeBSD-kernel-generic FreeBSD-ssh FreeBSD-ntp pkg || exit 1"
 	printf '%s\n' "printf '# image %s: base installed (%s, %s)\\n' '$1' $(sq "$2") $(sq "$3") >&2"
 }
 
@@ -1087,7 +1140,7 @@ _image_repo_write1() {
 
 #@help _image_boot_write1
 # @command image boot write <image>
-# @summary Act terminal (root, host or builder): the image's own loader.efi into the system partition as EFI/BOOT/BOOTX64.efi and EFI/freebsd/loader.efi, loader.conf (serial console for the bhyve nmdm, root from gpt/<image>-root) and fstab (root rw, the system partition noauto)
+# @summary Act terminal (root, host or builder): the image's own loader.efi into the system partition as EFI/BOOT/BOOTX64.efi and EFI/freebsd/loader.efi, loader.conf (serial console for the bhyve nmdm, root from gpt/<image>-root) and fstab (root rw, the system partition noauto, the swap partition gpt/<image>-swap where the disk has one -- a release bake has, a VM image not)
 # @group   image
 # @internal
 # @see     image base content
@@ -1104,12 +1157,13 @@ _image_boot_write1() {
 	printf '%s\n' "cat > '$mnt/etc/fstab' <<'EOF_FSTAB'"
 	printf '%s\n' "/dev/gpt/$1-root	/		ufs	rw		1 1" "/dev/gpt/$1-efi	/boot/efi	msdosfs	rw,noauto	0 0"
 	printf '%s\n' "EOF_FSTAB"
-	printf '%s\n' "printf '# image %s: loader in the system partition, loader.conf, fstab\\n' '$1' >&2"
+	printf '%s\n' "test ! -e '/dev/gpt/$1-swap' || printf '/dev/gpt/%s-swap\\tnone\\t\\tswap\\tsw\\t\\t0 0\\n' '$1' >> '$mnt/etc/fstab' || exit 1"
+	printf '%s\n' "printf '# image %s: loader in the system partition, loader.conf, fstab (swap %s)\\n' '$1' \"\$(test -e '/dev/gpt/$1-swap' && echo gpt/$1-swap || echo none)\" >&2"
 }
 
 #@help _image_pkg_install3
 # @command image pkg install <image> <abi> <osversion>
-# @summary Act terminal (root, host or builder): the template's resolved package list (read at generation time) installed with 'pkg -c <mnt>' -- a chroot into the image, so the packages' scripts run with the image's own tools (indexinfo and the like) -- under the pinned ABI and OSVERSION, the resolver of the place copied in for the fetch, pkg's FETCH_TIMEOUT raised to VM_BAKE_PKG_FETCH_TIMEOUT (its default of 30 seconds ends a large package on a slow uplink), the install run again when it breaks off, up to VM_BAKE_PKG_INSTALL_TRIES times with VM_BAKE_PKG_INSTALL_PAUSE seconds between them (the pause keeps a try from starting into the outage that broke the one before); /var/cache/pkg of the image is VM_BAKE_DISTFILES for the whole bake (image cache mount), so pkg keeps every package it fetches for the next try and the next bake and no pkg clean runs here; an empty list is a note
+# @summary Act terminal (root, host or builder): the template's resolved package list (read at generation time) installed with 'pkg -c <mnt>' -- a chroot into the image, so the packages' scripts run with the image's own tools (indexinfo and the like) -- under the pinned ABI and OSVERSION, the resolver of the place copied in for the fetch, pkg's FETCH_TIMEOUT raised to VM_BAKE_PKG_FETCH_TIMEOUT (its default of 30 seconds ends a large package on a slow uplink), the install run again when it breaks off, up to VM_BAKE_PKG_INSTALL_TRIES times with VM_BAKE_PKG_INSTALL_PAUSE seconds between them (the pause keeps a try from starting into the outage that broke the one before); /var/cache/pkg of the image is VM_BAKE_DISTFILES for the whole bake (image cache mount), so pkg keeps every package it fetches for the next try and the next bake and no pkg clean runs here; an empty list is a note -- every try is written to /var/log/vm-bake/pkg-install.log where the install runs (a header with time, image and try, then what pkg said, at VM_BAKE_PKG_DEBUG_LEVEL), the break-off line names where to read it: vm-bake guest log show <builder> pkg-install for a bake in the builder
 # @group   image
 # @internal
 # @see     image burn
@@ -1118,9 +1172,12 @@ _image_boot_write1() {
 # @env     VM_BAKE_PKG_FETCH_TIMEOUT  pkg's FETCH_TIMEOUT for the bake, seconds
 # @env     VM_BAKE_PKG_INSTALL_TRIES  how often pkg install runs before the bake fails
 # @env     VM_BAKE_PKG_INSTALL_PAUSE  seconds between two tries
+# @env     VM_BAKE_PKG_DEBUG_LEVEL  pkg's DEBUG_LEVEL for the install, into the log
+# @env     VM_BAKE_BAKE_IN  host or builder: where the install runs, named in the hint
+# @env     VM_BAKE_BUILDER  the builder guest, named in the hint
 #@end
 _image_pkg_install3() {
-	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 pkgs=""
+	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 pkgs="" log=/var/log/vm-bake/pkg-install.log look=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
 	while test "$cur" != empty && test "$n" -lt 32; do
@@ -1131,7 +1188,10 @@ _image_pkg_install3() {
 	pkgs=$(awk -v base="$VM_BAKE_BASE" -v family=package -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | tr '\n' ' ')
 	if test -n "${pkgs% }"; then
 		printf '%s\n' "cp /etc/resolv.conf '$mnt/etc/resolv.conf' || exit 1"
-		printf '%s\n' "n=0; until pkg -c '$mnt' -o ABI=$(sq "$2") -o OSVERSION=$(sq "$3") -o IGNORE_OSVERSION=yes -o ASSUME_ALWAYS_YES=yes -o FETCH_TIMEOUT=$VM_BAKE_PKG_FETCH_TIMEOUT install ${pkgs% }; do n=\$((n + 1)); test \"\$n\" -lt $VM_BAKE_PKG_INSTALL_TRIES || exit 1; printf '# image %s: pkg install broke off, try %s of %s follows in %s s -- the packages fetched so far wait in the image cache\\n' '$1' \"\$((n + 1))\" '$VM_BAKE_PKG_INSTALL_TRIES' '$VM_BAKE_PKG_INSTALL_PAUSE' >&2; sleep $VM_BAKE_PKG_INSTALL_PAUSE; done"
+		test "$VM_BAKE_BAKE_IN" = builder && look="vm-bake guest log show $VM_BAKE_BUILDER pkg-install" || look="$log on the host"
+		printf '%s\n' "install -d -m 755 /var/log/vm-bake || exit 1"
+		printf '%s\n' "n=0; until { printf '# %s image %s: pkg install try %s of %s (fetch timeout %s s, debug level %s)\\n' \"\$(date -u +%FT%TZ)\" '$1' \"\$((n + 1))\" '$VM_BAKE_PKG_INSTALL_TRIES' '$VM_BAKE_PKG_FETCH_TIMEOUT' '$VM_BAKE_PKG_DEBUG_LEVEL' >> '$log'; pkg -c '$mnt' -o ABI=$(sq "$2") -o OSVERSION=$(sq "$3") -o IGNORE_OSVERSION=yes -o ASSUME_ALWAYS_YES=yes -o FETCH_TIMEOUT=$VM_BAKE_PKG_FETCH_TIMEOUT -o DEBUG_LEVEL=$VM_BAKE_PKG_DEBUG_LEVEL install ${pkgs% } 2>&1; echo \"\$?\" > '$log.rc'; } | tee -a '$log'; test \"\$(cat '$log.rc')\" -eq 0; do n=\$((n + 1)); test \"\$n\" -lt $VM_BAKE_PKG_INSTALL_TRIES || { printf '# image %s: pkg install failed %s times -- what pkg said: %s\\n' '$1' \"\$n\" $(sq "$look") >&2; exit 1; }; printf '# image %s: pkg install broke off, try %s of %s follows in %s s -- the packages fetched so far wait in the image cache, what pkg said: %s\\n' '$1' \"\$((n + 1))\" '$VM_BAKE_PKG_INSTALL_TRIES' '$VM_BAKE_PKG_INSTALL_PAUSE' $(sq "$look") >&2; sleep $VM_BAKE_PKG_INSTALL_PAUSE; done"
+		printf '%s\n' "chmod 644 '$log'"
 		printf '%s\n' "printf '# image %s: packages %s\\n' '$1' $(sq "${pkgs% }") >&2"
 	else
 		emit_note "image $1: the template lists no packages"
@@ -1161,6 +1221,109 @@ _image_rc_write1() {
 	printf '%s\n' "$lines"
 	printf '%s\n' "EOF_RC"
 	printf '%s\n' "printf '# image %s: rc.conf, %s lines\\n' '$1' '$(printf '%s\n' "$lines" | grep -c .)' >&2"
+}
+
+#@help _image_zone_write1
+# @command image zone write <image>
+# @summary Act terminal (root, host or builder): the image's time zone is the host's -- /var/db/zoneinfo of the host read at generation time (UTC when the host has none), the zone copied from the image's own /usr/share/zoneinfo to /etc/localtime and the name written to /var/db/zoneinfo of the image, as tzsetup(8) would; without it a guest tells the time in UTC while the host tells it in its zone (raetia, 17.11.)
+# @group   image
+# @internal
+# @see     image burn
+# @see     image rc write
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+#@end
+_image_zone_write1() {
+	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" tz=""
+	IFS= read -r tz 2>/dev/null < /var/db/zoneinfo || tz=UTC
+	printf '%s\n' "cp '$mnt/usr/share/zoneinfo/$tz' '$mnt/etc/localtime' && mkdir -p '$mnt/var/db' && printf '%s\\n' '$tz' > '$mnt/var/db/zoneinfo' || exit 1"
+	printf '%s\n' "printf '# image %s: time zone %s\\n' '$1' '$tz' >&2"
+}
+
+#@help _image_ntp_write1
+# @command image ntp write <image>
+# @summary Act terminal (root, host or builder): /etc/ntp.conf of the image -- the host is the clock of its guests: the one server is the gateway of the template's switch (service net <switch> over the chain, else VM_BAKE_GUEST_SWITCH; its record read at generation time), restrict default ignore, the server and localhost allowed. bhyve hands a guest the host's clock at start and nothing after; ntpd keeps it there. The rc lines ntpd_enable and ntpd_sync_on_start are the template's (template rc add); the host's ntpd must listen on the bridge and allow the guests' network
+# @group   image
+# @internal
+# @see     image burn
+# @see     image zone write
+# @see     switch add
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_image_ntp_write1() {
+	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image ntp write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
+	printf '%s\n' "cat > '$mnt/etc/ntp.conf' <<'EOF_NTP'"
+	printf '%s\n' "# written by vm-bake (image ntp write): the host is the clock, the gateway of the switch $sw" "server $gw iburst" "restrict default ignore" "restrict 127.0.0.1" "restrict ::1" "restrict $gw nomodify notrap nopeer noquery"
+	printf '%s\n' "EOF_NTP"
+	printf '%s\n' "printf '# image %s: ntp.conf -- server %s (switch %s)\\n' '$1' '$gw' '$sw' >&2"
+}
+
+#@help _image_print_write1
+# @command image print write <image>
+# @summary Act terminal (root, host or builder): /usr/local/etc/cups/client.conf of the image -- ServerName <gateway>:631, the host's cupsd on the gateway of the template's switch (service net <switch> over the chain, else VM_BAKE_GUEST_SWITCH; its record read at generation time): every program that prints through libcups (GTK, Thunderbird, lp) sends its jobs to the host, which owns the printer. The burn calls it when the template's resolved services list 'print cups'; the template carries the package cups (libcups and the lp commands), the host's cupsd listens on the gateway and allows the guests' network
+# @group   image
+# @internal
+# @see     image burn
+# @see     image ntp write
+# @see     template service add
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_image_print_write1() {
+	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image print write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
+	printf '%s\n' "install -d -m 755 '$mnt/usr/local/etc/cups' || exit 1"
+	printf '%s\n' "cat > '$mnt/usr/local/etc/cups/client.conf' <<'EOF_CUPS'"
+	printf '%s\n' "# written by vm-bake (image print write): the host prints, cupsd on the gateway of the switch $sw" "ServerName $gw:631"
+	printf '%s\n' "EOF_CUPS"
+	printf '%s\n' "printf '# image %s: cups client.conf -- ServerName %s:631 (switch %s)\\n' '$1' '$gw' '$sw' >&2"
+}
+
+#@help _image_log_write1
+# @command image log write <image>
+# @summary Act terminal (root, host or builder): the logs every FreeBSD guest keeps for 'guest log show', readable by its users -- /var/log/console.log (the console.info line of syslog.conf uncommented, newsyslog's mode 644 instead of 600, the file made 644), /var/log/crash.log (644) with the rc.d script crashlog that appends /var/crash/info.last after savecore when a dump is newer than the log, dumpdev=AUTO and crashlog_enable=YES in rc.conf (after image rc write, which writes rc.conf afresh) -- a panic writes its dump to the swap partition, savecore keeps it, the log names it in words a user may read; the dump itself stays root's
+# @group   image
+# @internal
+# @see     image burn
+# @see     image rc write
+# @see     image disk partition
+# @see     guest log show
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+#@end
+_image_log_write1() {
+	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt"
+	printf '%s\n' "test -f '$mnt/etc/rc.conf' || { printf '# Error: no rc.conf in the image (image rc write first)\\n' >&2; exit 1; }"
+	printf '%s\n' "sed -i '' -E 's|^#console\\.info([[:space:]]+/var/log/console\\.log)|console.info\\1|' '$mnt/etc/syslog.conf' || exit 1"
+	printf '%s\n' "sed -i '' -E 's|^(/var/log/console\\.log[[:space:]]+)600|\\1644|' '$mnt/etc/newsyslog.conf' || exit 1"
+	printf '%s\n' "test -e '$mnt/var/log/console.log' || install -m 644 -o root -g wheel /dev/null '$mnt/var/log/console.log' || exit 1"
+	printf '%s\n' "test -e '$mnt/var/log/crash.log' || install -m 644 -o root -g wheel /dev/null '$mnt/var/log/crash.log' || exit 1"
+	printf '%s\n' "install -d -m 755 '$mnt/usr/local/etc/rc.d' && cat > '$mnt/usr/local/etc/rc.d/crashlog' <<'EOF_CRASHLOG'"
+	printf '%s\n' '#!/bin/sh' '# PROVIDE: crashlog' '# REQUIRE: savecore' '# BEFORE: LOGIN' '' '. /etc/rc.subr' '' 'name=crashlog' 'rcvar=crashlog_enable' 'start_cmd=crashlog_start' 'stop_cmd=:' ''
+	printf '%s\n' 'crashlog_start() { test -f /var/crash/info.last && test /var/crash/info.last -nt /var/log/crash.log || return 0; printf "# %s: dump found, info.last follows\\n" "$(date -u "+%Y-%m-%dT%H:%M:%SZ")" >> /var/log/crash.log; cat /var/crash/info.last >> /var/log/crash.log; }' ''
+	printf '%s\n' 'load_rc_config $name' ': ${crashlog_enable:=NO}' 'run_rc_command "$1"'
+	printf '%s\n' "EOF_CRASHLOG"
+	printf '%s\n' "chmod 555 '$mnt/usr/local/etc/rc.d/crashlog' || exit 1"
+	printf '%s\n' "sysrc -q -f '$mnt/etc/rc.conf' dumpdev=AUTO crashlog_enable=YES > /dev/null || exit 1"
+	printf '%s\n' "printf '# image %s: console.log and crash.log (644), rc.d crashlog, dumpdev AUTO\\n' '$1' >&2"
 }
 
 #@help _image_env_write1
@@ -1201,7 +1364,7 @@ _image_env_write1() {
 # @internal
 # @see     image burn
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
-# @env     VM_BAKE_HOST_KEY  the public key file; a leading ~/ is the invoking user's home
+# @env     VM_BAKE_HOST_KEY  the public key file, one key per line (authorized_keys form, comments with #), every line a key of every user; a leading ~/ is the invoking user's home
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_user_make1() {
@@ -1214,7 +1377,7 @@ _image_user_make1() {
 		cur=$p; n=$((n + 1))
 	done
 	lines=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	keytext=$(cat "$key" 2>/dev/null || true)
 	IFS='
 '; set -- $lines; IFS='
@@ -1314,32 +1477,21 @@ _image_doas_write1() {
 
 #@help _image_ssh_write1
 # @command image ssh write <image>
-# @summary Act terminal (root, host or builder): sshd_config of the image gets Port VM_BAKE_SSH_PORT, PermitRootLogin no, PasswordAuthentication no, KbdInteractiveAuthentication no, LogLevel VERBOSE (a refused key says in auth.log WHY), AuthorizedKeysFile '/etc/ssh/authorized_keys/%u .ssh/authorized_keys' (the login must not hang on a mount, and a view arrives only after the home is mounted -- it would hide the keys on the disk), and X11Forwarding yes when the template's resolved services (read at generation time) list 'display x'. Every one of those directives the shipped sshd_config already sets is commented out first: sshd takes the FIRST value of a parameter, and FreeBSD ships an active 'AuthorizedKeysFile .ssh/authorized_keys' that would win over an appended one. Appended once, the Port line is the witness
+# @summary Act terminal (root, host or builder): sshd_config of the image gets Port VM_BAKE_SSH_PORT, PermitRootLogin no, PasswordAuthentication no, KbdInteractiveAuthentication no, LogLevel VERBOSE (a refused key says in auth.log WHY), AuthorizedKeysFile '/etc/ssh/authorized_keys/%u .ssh/authorized_keys' (the login must not hang on a mount, and a view arrives only after the home is mounted -- it would hide the keys on the disk). X11Forwarding is never granted: the x session shows a program through xpra over ssh, not through X forwarding. Every one of those directives the shipped sshd_config already sets is commented out first: sshd takes the FIRST value of a parameter, and FreeBSD ships an active 'AuthorizedKeysFile .ssh/authorized_keys' that would win over an appended one. Appended once, the Port line is the witness
 # @group   image
 # @internal
 # @see     image burn
-# @see     session create x
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_SSH_PORT  the port sshd listens on in every guest of this image
-# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_ssh_write1() {
-	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 x11=no
-	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
-	cur=$t
-	while test "$cur" != empty && test "$n" -lt 32; do
-		chain="$cur${chain:+ $chain}"
-		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
-		cur=$p; n=$((n + 1))
-	done
-	awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'display x' && x11=yes
+	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt"
 	printf '%s\n' "test -d '$mnt/etc/ssh' || { printf '# Error: no /etc/ssh in the image (image base first)\\n' >&2; exit 1; }"
 	printf '%s\n' "grep -q '^Port $VM_BAKE_SSH_PORT$' '$mnt/etc/ssh/sshd_config' || sed -i '' -E 's/^[[:space:]]*(Port|PermitRootLogin|PasswordAuthentication|KbdInteractiveAuthentication|LogLevel|AuthorizedKeysFile|X11Forwarding)[[:space:]]/#&/' '$mnt/etc/ssh/sshd_config' || exit 1"
 	printf '%s\n' "grep -q '^Port $VM_BAKE_SSH_PORT$' '$mnt/etc/ssh/sshd_config' || cat >> '$mnt/etc/ssh/sshd_config' <<'EOF_SSHD'"
 	printf '%s\n' "" "Port $VM_BAKE_SSH_PORT" "PermitRootLogin no" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "LogLevel VERBOSE" "AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys"
-	test "$x11" = no || printf '%s\n' "X11Forwarding yes"
 	printf '%s\n' "EOF_SSHD"
-	printf '%s\n' "printf '# image %s: sshd on port %s, keys only, no root, X11 forwarding %s\\n' '$1' '$VM_BAKE_SSH_PORT' '$x11' >&2"
+	printf '%s\n' "printf '# image %s: sshd on port %s, keys only, no root, no X11 forwarding\\n' '$1' '$VM_BAKE_SSH_PORT' >&2"
 }
 
 #@help _image_port_build1
@@ -1486,7 +1638,7 @@ _image_pkgfile_stage_host1() {
 #@end
 _image_pkgfile_stage_builder1() {
 	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" key="$VM_BAKE_HOST_KEY" t="" cur="" chain="" p="" n=0 f="" files="" ssh=""
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	ssh="ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS'"
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
@@ -1710,14 +1862,15 @@ _image_readonly_set1() {
 # @internal
 # @see     image builder start
 # @env     VM_BAKE_GUEST_DIR  the guests' directory (vm-bhyve's vm_dir)
-# @env     VM_BAKE_GUEST_SWITCH  the vm-bhyve switch the guests hang on
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
 # @env     VM_BAKE_BUILDER  the builder guest's name
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_VIEW_SLOT  the PCI slot of the virtio-9p device, here the share distfiles
 # @env     VM_BAKE_DISTFILES  the directory shared as distfiles
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_builder_conf_write1() {
-	local g="$VM_BAKE_BUILDER" conf="$VM_BAKE_GUEST_DIR/$VM_BAKE_BUILDER/$VM_BAKE_BUILDER.conf" img="" t="" cur="" chain="" p="" n=0 a="" res=""
+	local g="$VM_BAKE_BUILDER" conf="$VM_BAKE_GUEST_DIR/$VM_BAKE_BUILDER/$VM_BAKE_BUILDER.conf" img="" t="" cur="" chain="" p="" n=0 a="" res="" sw=""
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$g/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -1726,10 +1879,11 @@ _image_builder_conf_write1() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/resource" && IFS= read -r res < "$VM_BAKE_BASE/template/$a/resource"; done
 	set -- "$1" ${res:-1 1G 0}
 	printf '%s\n' "cat > '$conf' <<'EOF_CONF'"
-	printf '%s\n' 'loader="uefi"' "cpu=$2" "memory=$3" 'network0_type="virtio-net"' "network0_switch=\"$VM_BAKE_GUEST_SWITCH\"" 'disk0_type="virtio-blk"' 'disk0_name="disk0.img"' 'disk1_type="virtio-blk"' "disk1_name=\"$VM_BAKE_IMAGE_DIR/$1/disk0.img\"" 'disk1_dev="custom"' "bhyve_options=\"-s $VM_BAKE_VIEW_SLOT,virtio-9p,distfiles=$VM_BAKE_DISTFILES\""
+	printf '%s\n' 'loader="uefi"' "cpu=$2" "memory=$3" 'network0_type="virtio-net"' "network0_switch=\"$sw\"" 'disk0_type="virtio-blk"' 'disk0_name="disk0.img"' 'disk1_type="virtio-blk"' "disk1_name=\"$VM_BAKE_IMAGE_DIR/$1/disk0.img\"" 'disk1_dev="custom"' "bhyve_options=\"-s $VM_BAKE_VIEW_SLOT,virtio-9p,distfiles=$VM_BAKE_DISTFILES\""
 	printf '%s\n' "EOF_CONF"
 	printf '%s\n' "printf '# builder %s: %s with disk1 %s\\n' '$g' '$conf' '$VM_BAKE_IMAGE_DIR/$1/disk0.img' >&2"
 }
@@ -1748,7 +1902,7 @@ _image_builder_conf_write1() {
 #@end
 _image_builder_wait0() {
 	local key="$VM_BAKE_HOST_KEY"
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	printf '%s\n' "n=0; until ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER' -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 -o BatchMode=yes '$VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS' true 2>/dev/null; do n=\$((n + 1)); test \"\$n\" -lt 90 || { printf '# Error: builder %s at %s does not answer ssh\\n' '$VM_BAKE_BUILDER' '$VM_BAKE_BUILDER_ADDRESS' >&2; exit 1; }; sleep 2; done"
 	printf '%s\n' "printf '# builder %s answers ssh after %s tries\\n' '$VM_BAKE_BUILDER' \"\$n\" >&2"
 }
@@ -1767,21 +1921,22 @@ _image_builder_wait0() {
 #@end
 _image_builder_shutdown0() {
 	local key="$VM_BAKE_HOST_KEY"
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS' 'doas shutdown -p now' > /dev/null 2>&1; true"
 	printf '%s\n' "printf '# builder %s: shutdown sent\\n' '$VM_BAKE_BUILDER' >&2"
 }
 
 #@help _image_builder_gone0
 # @command image builder gone
-# @summary Act terminal: wait until no bhyve process of the builder runs (pgrep), one second between looks, 120 looks; then an error
+# @summary Act terminal: wait until the builder is gone -- vm-bhyve's run.lock has left its directory and no bhyve process of its name is seen (the lock counts for an owner who is not root and sees no process of root), one second between looks, 120 looks; then an error
 # @group   image
 # @internal
 # @see     image builder stop
 # @env     VM_BAKE_BUILDER  the builder guest's name
+# @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where run.lock lies
 #@end
 _image_builder_gone0() {
-	printf '%s\n' "n=0; while pgrep -q -f 'bhyve: $VM_BAKE_BUILDER\$'; do n=\$((n + 1)); test \"\$n\" -lt 120 || { printf '# Error: builder %s still runs\\n' '$VM_BAKE_BUILDER' >&2; exit 1; }; sleep 1; done"
+	printf '%s\n' "n=0; while test -e '$VM_BAKE_GUEST_DIR/$VM_BAKE_BUILDER/run.lock' || pgrep -q -f 'bhyve: $VM_BAKE_BUILDER\$'; do n=\$((n + 1)); test \"\$n\" -lt 120 || { printf '# Error: builder %s still runs\\n' '$VM_BAKE_BUILDER' >&2; exit 1; }; sleep 1; done"
 	printf '%s\n' "printf '# builder %s is down\\n' '$VM_BAKE_BUILDER' >&2"
 }
 
@@ -1896,45 +2051,45 @@ _image_record_place4() {
 	emit_note "image $1: record restored (template $2, created $3, digest $4)"
 }
 
-#@help __image_make_linux1
-# @internal arity-1 sibling of 'image make linux' (image make linux <image>  -- the full name img:<template>:<version>): rewrite to 'image make linux from <template> <version> <image>'
+#@help __image_make_debian1
+# @internal arity-1 sibling of 'image make debian' (image make debian <image>  -- the full name img:<template>:<version>): rewrite to 'image make debian from <template> <version> <image>'
 #@end
-__image_make_linux1() {
+__image_make_debian1() {
 	local t="${1#img:}"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image make linux from $(sq "${t%%:*}") $(sq "${1##*:}") $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image make debian from $(sq "${t%%:*}") $(sq "${1##*:}") $(sq "$1")"
 }
 
-#@help __image_make_linux2
-# @command image make linux <template> <version>
-# @summary Bake a Linux image from the template under the version: the image is img:<template>:<version>, handed to 'image make linux from' -- a version is yours to choose (v1, v2, v20261107); two more spellings: the full name alone (image make linux img:<template>:<version>) and a name of its own (image make linux <template> <version> img:<name>:<version>)
+#@help __image_make_debian2
+# @command image make debian <template> <version>
+# @summary Bake a Debian image from the template under the version: the image is img:<template>:<version>, handed to 'image make debian from' -- a version is yours to choose (v1, v2, v20261107); two more spellings: the full name alone (image make debian img:<template>:<version>) and a name of its own (image make debian <template> <version> img:<name>:<version>)
 # @group   image
 # @param   version  the version field of the image name, a word of [A-Za-z0-9_.+-]
-# @example vm-bake image make linux debian-dev v1
-# @see     image make linux from
+# @example vm-bake image make debian debian-dev v1
+# @see     image make debian from
 # @see     image list
 #@end
-__image_make_linux2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image make linux from $(sq "$1") $(sq "$2") $(sq "img:$1:$2")"
+__image_make_debian2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image make debian from $(sq "$1") $(sq "$2") $(sq "img:$1:$2")"
 }
 
-#@help __image_make_linux3
-# @internal arity-3 sibling of 'image make linux' (image make linux <template> <version> <image>  -- a name of its own): rewrite to 'image make linux from <template> <version> <image>'
+#@help __image_make_debian3
+# @internal arity-3 sibling of 'image make debian' (image make debian <template> <version> <image>  -- a name of its own): rewrite to 'image make debian from <template> <version> <image>'
 #@end
-__image_make_linux3() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image make linux from $(sq "$1") $(sq "$2") $(sq "$3")"
+__image_make_debian3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image make debian from $(sq "$1") $(sq "$2") $(sq "$3")"
 }
 
-#@help ___image_make_linux_from3
-# @command image make linux from <template> <version> <image>
-# @summary The bake behind the three spellings of 'image make linux': the template exists, the image name is img:<name>:<version> and free; then 'image create cloud' (the distribution's cloud image as disk0.img), 'image firstboot' (the seed of the bake, one boot of the throwaway guest VM_BAKE_FIRSTBOOT in which cloud-init installs the packages and writes the configuration, then powers off), 'image close cloud' (the digest, nothing to unmount) and 'image seal' -- no builder and no chroot: a Linux disk is never mounted on the host
+#@help ___image_make_debian_from3
+# @command image make debian from <template> <version> <image>
+# @summary The bake behind the three spellings of 'image make debian': the template exists, the image name is img:<name>:<version> and free; then 'image create cloud' (the distribution's cloud image as disk0.img), 'image firstboot' (the seed of the bake, one boot of the throwaway guest VM_BAKE_FIRSTBOOT in which cloud-init installs the packages and writes the configuration, then powers off), 'image close cloud' (the digest, nothing to unmount) and 'image seal' -- no builder and no chroot: a Linux disk is never mounted on the host
 # @group   image
 # @internal
-# @see     image make linux
+# @see     image make debian
 # @see     image create cloud
 # @see     image firstboot
 #@end
-___image_make_linux_from3() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note $(sq "image make linux: template $1, version $2 -> image $3 (create cloud, firstboot, close cloud, seal)")"
+___image_make_debian_from3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note $(sq "image make debian: template $1, version $2 -> image $3 (create cloud, firstboot, close cloud, seal)")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image name valid $(sq "$3")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check absent $(sq "$3")"
@@ -1973,7 +2128,7 @@ __image_check_cloud1() {
 # @summary Step 1 of the Linux bake, the disk: the template exists with a resource, its base is a cloud image and its bake cloud-init, the image name is free; then the bake lock, the record, the dataset, the cloud image fetched into VM_BAKE_IMAGE_CACHE (once) and verified against the template's sha256, placed as disk0.img (raw copied, xz decompressed) and stretched to the resource's disk size -- no gpart and no growfs: cloud-init grows the root partition itself at the first boot (growpart)
 # @group   image
 # @internal
-# @see     image make linux
+# @see     image make debian
 # @see     image firstboot
 # @env     VM_BAKE_IMAGE_DIR  where the image's dataset is created
 #@end
@@ -2026,7 +2181,7 @@ _image_disk_place3() {
 # @summary Step 2 of the Linux bake, the first boot: the image has a record; then the seed of the bake written (image seed write), the throwaway guest VM_BAKE_FIRSTBOOT configured with the image's disk and the seed, linked where vm-bhyve looks, started, its console read until the first boot reports its packages (image firstboot report: a missing package ends the bake with an error naming it), waited for until its bhyve process is gone (cloud-init powers the guest off when it is done), its link and configuration removed again -- the guest exists for this one boot
 # @group   image
 # @example vm-bake image firstboot img:debian-dev:v1
-# @see     image make linux
+# @see     image make debian
 # @see     image seed write
 # @see     image firstboot conf
 # @see     image firstboot report
@@ -2035,19 +2190,21 @@ _image_disk_place3() {
 ___image_firstboot1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check record $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image seed write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image switch ensure $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link write $(sq "$VM_BAKE_FIRSTBOOT")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest run $(sq "$VM_BAKE_FIRSTBOOT")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot report"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot gone"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link drop $(sq "$VM_BAKE_FIRSTBOOT")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot log place $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf drop"
 }
 
 
 #@help __image_firstboot_conf1
 # @command image firstboot conf <image>
-# @summary The throwaway guest's vm-bhyve configuration, by the bake of the image's template (read at generation time): rewrite to 'image firstboot conf cloud-init <image>' (the seed.iso as the CD) or 'image firstboot conf autoinstall <image>' (the site.iso as the CD; the install ISO comes with 'guest install') or 'image firstboot conf apkovl <image>' (the overlay.iso as the CD, the live ISO likewise with 'guest install'); all end in 'image firstboot conf write <image> <cd>'
+# @summary The throwaway guest's vm-bhyve configuration, by the bake of the image's template (read at generation time): rewrite to 'image firstboot conf cloud-init <image>' (the seed.iso as the CD) or 'image firstboot conf autoinstall <image>' (the site.iso as the CD; the install ISO comes with 'guest install') or 'image firstboot conf apkovl <image>' (the overlay.iso as the CD, the live ISO likewise with 'guest install') -- all three end in 'image firstboot conf write <image> <cd>' -- or 'image firstboot conf unattend <image>' (image firstboot conf windows: the devices Windows drives in-box, no CD)
 # @group   image
 # @internal
 # @see     image firstboot
@@ -2087,11 +2244,34 @@ __image_firstboot_conf_apkovl1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf write $(sq "$1") $(sq "$VM_BAKE_IMAGE_DIR/$1/overlay.iso")"
 }
 
+#@help __image_switch_ensure1
+# @command image switch ensure <image>
+# @summary Rewrite to 'switch ensure' for the switch the image's template names (service net <switch> over the chain, else VM_BAKE_GUEST_SWITCH): the throwaway guest of the bake hangs on it
+# @group   image
+# @internal
+# @see     image firstboot
+# @see     switch ensure
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+__image_switch_ensure1() {
+	local t="" cur="" chain="" p="" n=0 sw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" switch ensure $(sq "$sw")"
+}
+
 #@help __image_firstboot_conf2
-# @internal dispatch fallback of 'image firstboot conf <bake> <image>' for a bake that is neither cloud-init, autoinstall nor apkovl: an error line
+# @internal dispatch fallback of 'image firstboot conf <bake> <image>' for a bake that is none of cloud-init, autoinstall, apkovl and unattend: an error line
 #@end
 __image_firstboot_conf2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image firstboot conf: the template of $2 bakes by $1, which has no first boot (cloud-init | autoinstall | apkovl)")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image firstboot conf: the template of $2 bakes by $1, which has no first boot (cloud-init | autoinstall | apkovl | unattend)")"
 }
 
 #@help _image_firstboot_conf_write2
@@ -2102,13 +2282,14 @@ __image_firstboot_conf2() {
 # @completion cd files
 # @see     image firstboot
 # @env     VM_BAKE_GUEST_DIR  the guests' directory
-# @env     VM_BAKE_GUEST_SWITCH  the vm-bhyve switch the guests hang on
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
 # @env     VM_BAKE_FIRSTBOOT  the throwaway guest's name
 # @env     VM_BAKE_FIRSTBOOT_ADDRESS  the throwaway guest's address, the MAC is derived from it
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_firstboot_conf_write2() {
-	local g="$VM_BAKE_FIRSTBOOT" conf="$VM_BAKE_GUEST_DIR/$VM_BAKE_FIRSTBOOT/$VM_BAKE_FIRSTBOOT.conf" t="" cur="" chain="" p="" n=0 a="" res="" cd="$2"
+	local g="$VM_BAKE_FIRSTBOOT" conf="$VM_BAKE_GUEST_DIR/$VM_BAKE_FIRSTBOOT/$VM_BAKE_FIRSTBOOT.conf" t="" cur="" chain="" p="" n=0 a="" res="" cd="$2" sw=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
 	while test "$cur" != empty && test "$n" -lt 32; do
@@ -2116,10 +2297,11 @@ _image_firstboot_conf_write2() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/resource" && IFS= read -r res < "$VM_BAKE_BASE/template/$a/resource"; done
-	set -- "$1" ${res:-1 1G 0} "$(printf '%s' "${VM_BAKE_FIRSTBOOT_ADDRESS%/*}" | awk -F. '{ printf "58:9c:fc:%02x:%02x:%02x", $2, $3, $4 }')"
+	set -- "$1" ${res:-1 1G 0} "$(guest_mac "$VM_BAKE_FIRSTBOOT_ADDRESS")"
 	printf '%s\n' "install -d -m 755 '$VM_BAKE_GUEST_DIR/$g' && cat > '$conf' <<'EOF_CONF'"
-	printf '%s\n' 'loader="uefi"' "cpu=$2" "memory=$3" 'network0_type="virtio-net"' "network0_switch=\"$VM_BAKE_GUEST_SWITCH\"" "network0_mac=\"$5\"" 'disk0_type="virtio-blk"' "disk0_name=\"$VM_BAKE_IMAGE_DIR/$1/disk0.img\"" 'disk0_dev="custom"' 'disk1_type="ahci-cd"' "disk1_name=\"$cd\"" 'disk1_dev="custom"' 'bhyve_options="-w"' 'debug="yes"'
+	printf '%s\n' 'loader="uefi"' "cpu=$2" "memory=$3" 'network0_type="virtio-net"' "network0_switch=\"$sw\"" "network0_mac=\"$5\"" 'disk0_type="virtio-blk"' "disk0_name=\"$VM_BAKE_IMAGE_DIR/$1/disk0.img\"" 'disk0_dev="custom"' 'disk1_type="ahci-cd"' "disk1_name=\"$cd\"" 'disk1_dev="custom"' 'bhyve_options="-w"' 'debug="yes"'
 	printf '%s\n' "EOF_CONF"
 	printf '%s\n' "printf '# firstboot %s: %s boots %s with %s\\n' '$g' '$conf' '$VM_BAKE_IMAGE_DIR/$1/disk0.img' '$cd' >&2"
 }
@@ -2155,12 +2337,30 @@ _image_firstboot_conf_drop0() {
 	printf '%s\n' "test -f '$dir/$VM_BAKE_FIRSTBOOT.conf' && rm -rf '$dir' && printf '# firstboot %s: %s removed\\n' '$VM_BAKE_FIRSTBOOT' '$dir' >&2 || printf '# firstboot %s: nothing under %s\\n' '$VM_BAKE_FIRSTBOOT' '$dir' >&2"
 }
 
+#@help _image_firstboot_log_place1
+# @command image firstboot log place <image>
+# @summary Act terminal (root): the first boot's console log, VM_BAKE_GUEST_DIR/<firstboot>/console.log, placed beside the image's disk as console.log in VM_BAKE_IMAGE_DIR/<image> -- 'image firstboot conf drop' removes the throwaway guest's directory with the log, so what the installer printed stays readable after the bake; no log there is a note
+# @group   image
+# @internal
+# @see     image firstboot
+# @see     image firstboot conf drop
+# @env     VM_BAKE_GUEST_DIR  the guests' directory
+# @env     VM_BAKE_FIRSTBOOT  the throwaway guest's name
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+#@end
+_image_firstboot_log_place1() {
+	local log="$VM_BAKE_GUEST_DIR/$VM_BAKE_FIRSTBOOT/console.log" dst="$VM_BAKE_IMAGE_DIR/$1/console.log"
+	printf '%s\n' "test -f '$log' || { printf '# firstboot %s: no console log under %s\\n' '$VM_BAKE_FIRSTBOOT' '$VM_BAKE_GUEST_DIR/$VM_BAKE_FIRSTBOOT' >&2; exit 0; }"
+	printf '%s\n' "install -m 0644 '$log' '$dst' || exit 1"
+	printf '%s\n' "printf '# firstboot %s: console log placed at %s\\n' '$VM_BAKE_FIRSTBOOT' '$dst' >&2"
+}
+
 #@help ___image_close_cloud1
 # @command image close cloud <image>
 # @summary Step 3 of the Linux bake, the disk closed: the image has a record; then the sha256 of disk0.img written beside it and into the record -- nothing was mounted, the first boot wrote the disk from inside
 # @group   image
 # @internal
-# @see     image make linux
+# @see     image make debian
 # @see     image seal
 #@end
 ___image_close_cloud1() {
@@ -2178,12 +2378,12 @@ __image_make_openbsd1() {
 
 #@help __image_make_openbsd2
 # @command image make openbsd <template> <version>
-# @summary Bake an OpenBSD image from the template under the version: the image is img:<template>:<version>, handed to 'image make openbsd from' -- the same three spellings as 'image make linux' (the full name alone, or a name of its own as third word)
+# @summary Bake an OpenBSD image from the template under the version: the image is img:<template>:<version>, handed to 'image make openbsd from' -- the same three spellings as 'image make debian' (the full name alone, or a name of its own as third word)
 # @group   image
 # @param   version  the version field of the image name, a word of [A-Za-z0-9_.+-]
 # @example vm-bake image make openbsd openbsd-dev v1
 # @see     image make openbsd from
-# @see     image make linux
+# @see     image make debian
 # @see     image list
 #@end
 __image_make_openbsd2() {
@@ -2304,18 +2504,20 @@ ___image_install1() {
 	srcs=$(awk -v base="$VM_BAKE_BASE" -v family=source -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	test -z "$srcs" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note $(sq "image $1: source lines are apt sources, an OpenBSD image takes its packages from installurl: $(printf '%s' "$srcs" | awk '{ print $1 }' | tr '\n' ' ')")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image site pack $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image switch ensure $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link write $(sq "$VM_BAKE_FIRSTBOOT")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest install $(sq "$VM_BAKE_FIRSTBOOT") $(sq "$iso")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image console drive $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot gone"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link drop $(sq "$VM_BAKE_FIRSTBOOT")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot log place $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf drop"
 }
 
 #@help _image_response_write1
 # @command image response write <image>
-# @summary Act terminal: the response file of autoinstall(8), VM_BAKE_IMAGE_DIR/<image>/site/install.conf -- hostname VM_BAKE_FIRSTBOOT, vio0 static on VM_BAKE_FIRSTBOOT_ADDRESS, route and nameserver VM_BAKE_GUEST_GATEWAY, domain VM_BAKE_GUEST_DOMAIN, root with a throwaway password (install.site locks it) and no key, sshd on, no root login, the X sets only when the template says 'service display x', com0 at 115200, no user (install.site makes the template's users with their host uids), the host's timezone (/var/db/zoneinfo, else UTC), sd0 whole-disk GPT with the auto layout (the question has one more word when the disk already carries an OpenBSD area, from an earlier run, so both spellings are answered); the sets from the install CD, then the site set from the site CD (which carries no INSTALL.<arch>, so the installer asks whether to use it anyway: yes); neither CD's set directory carries SHA256.sig, and the installer asks once per CD whether to go on without verification: yes, as two lines, because autoinstall(8) spends an answer line on every question it matches (a bake on illyria had one line, and the second question took its default, no) -- the installer numbers the CDs, so the console driver fills in @INSTCD@ and @SITECD@ when it copies the file. The template is read at generation time
+# @summary Act terminal: the response file of autoinstall(8), VM_BAKE_IMAGE_DIR/<image>/site/install.conf -- hostname VM_BAKE_FIRSTBOOT, vio0 static on VM_BAKE_FIRSTBOOT_ADDRESS, route and nameserver the gateway of the template's switch (its record), domain VM_BAKE_GUEST_DOMAIN, root with a throwaway password (install.site locks it) and no key, sshd on, no root login, the X sets only when the template says 'service display x', com0 at 115200, no user (install.site makes the template's users with their host uids), the host's timezone (/var/db/zoneinfo, else UTC), sd0 whole-disk GPT with the auto layout (the question has one more word when the disk already carries an OpenBSD area, from an earlier run, so both spellings are answered); the sets from the install CD, then the site set from the site CD (which carries no INSTALL.<arch>, so the installer asks whether to use it anyway: yes); neither CD's set directory carries SHA256.sig, and the installer asks once per CD whether to go on without verification: yes, as two lines, because autoinstall(8) spends an answer line on every question it matches (a bake on illyria had one line, and the second question took its default, no) -- the installer numbers the CDs, so the console driver fills in @INSTCD@ and @SITECD@ when it copies the file. The template is read at generation time
 # @group   image
 # @internal
 # @see     image install
@@ -2324,12 +2526,12 @@ ___image_install1() {
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_FIRSTBOOT  the throwaway guest's name, the hostname of the installation
 # @env     VM_BAKE_FIRSTBOOT_ADDRESS  the installation's address, with prefix length
-# @env     VM_BAKE_GUEST_GATEWAY  route and nameserver of the installation
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line (the bake's gateway is its record's)
 # @env     VM_BAKE_GUEST_DOMAIN  its DNS domain
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_response_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 a="" base="" svc="" x=no nn="" rel="" arch="" mask="" tz=""
+	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 a="" base="" svc="" x=no nn="" rel="" arch="" mask="" tz="" sw="" gw=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
 	while test "$cur" != empty && test "$n" -lt 32; do
@@ -2337,6 +2539,8 @@ _image_response_write1() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image response write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/base" && IFS= read -r base < "$VM_BAKE_BASE/template/$a/base"; done
 	svc=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	printf '%s\n' "$svc" | grep -qx 'display x' && x=yes
@@ -2345,7 +2549,7 @@ _image_response_write1() {
 	IFS= read -r tz 2>/dev/null < /var/db/zoneinfo || tz=UTC
 	printf '%s\n' "install -d -m 700 '$dir/site/$rel/$arch' || exit 1"
 	printf '%s\n' "cat > '$dir/site/install.conf' <<'EOF_RESPONSE'"
-	printf '%s\n' "System hostname = $VM_BAKE_FIRSTBOOT" "Which network interface do you wish to configure = vio0" "IPv4 address for vio0 = ${VM_BAKE_FIRSTBOOT_ADDRESS%/*}" "Netmask for vio0 = $mask" "IPv6 address for vio0 = none" "Which network interface do you wish to configure = done" "Default IPv4 route = $VM_BAKE_GUEST_GATEWAY" "DNS domain name = $VM_BAKE_GUEST_DOMAIN" "DNS nameservers = $VM_BAKE_GUEST_GATEWAY" "Password for root account = *************" "Public ssh key for root account = none" "Start sshd(8) by default = yes" "Do you expect to run the X Window System = $x" "Change the default console to com0 = yes" "Which speed should com0 use = 115200" "Setup a user = no" "Allow root ssh login = no" "What timezone are you in = $tz" "Which disk is the root disk = sd0" "Encrypt the root disk with a passphrase = no" "Encrypt the root disk with a (p)assphrase or (k)eydisk = no" "Use (W)hole disk MBR, whole disk (G)PT or (E)dit = gpt" "Use (W)hole disk MBR, whole disk (G)PT, (O)penBSD area or (E)dit = gpt" "Use (A)uto layout, (E)dit auto layout, or create (C)ustom layout = a" "Location of sets = @INSTCD@" "Pathname to the sets = $rel/$arch/"
+	printf '%s\n' "System hostname = $VM_BAKE_FIRSTBOOT" "Which network interface do you wish to configure = vio0" "IPv4 address for vio0 = ${VM_BAKE_FIRSTBOOT_ADDRESS%/*}" "Netmask for vio0 = $mask" "IPv6 address for vio0 = none" "Which network interface do you wish to configure = done" "Default IPv4 route = $gw" "DNS domain name = $VM_BAKE_GUEST_DOMAIN" "DNS nameservers = $gw" "Password for root account = *************" "Public ssh key for root account = none" "Start sshd(8) by default = yes" "Do you expect to run the X Window System = $x" "Change the default console to com0 = yes" "Which speed should com0 use = 115200" "Setup a user = no" "Allow root ssh login = no" "What timezone are you in = $tz" "Which disk is the root disk = sd0" "Encrypt the root disk with a passphrase = no" "Encrypt the root disk with a (p)assphrase or (k)eydisk = no" "Use (W)hole disk MBR, whole disk (G)PT or (E)dit = gpt" "Use (W)hole disk MBR, whole disk (G)PT, (O)penBSD area or (E)dit = gpt" "Use (A)uto layout, (E)dit auto layout, or create (C)ustom layout = a" "Location of sets = @INSTCD@" "Pathname to the sets = $rel/$arch/"
 	test "$x" = yes || printf '%s\n' "Set name(s) = -x*"
 	printf '%s\n' "Set name(s) = done" "Directory does not contain SHA256.sig. Continue without verification = yes" "Location of sets = @SITECD@" "Pathname to the sets = $rel/$arch/" "INSTALL.$arch not found. Use sets found here anyway = yes" "Set name(s) = site$nn.tgz" "Set name(s) = done" "Directory does not contain SHA256.sig. Continue without verification = yes" "Location of sets = done"
 	printf '%s\n' "EOF_RESPONSE"
@@ -2354,7 +2558,7 @@ _image_response_write1() {
 
 #@help ___image_site_write1
 # @command image site write <image>
-# @summary The site set's install.site, VM_BAKE_IMAGE_DIR/<image>/site.d/install.site, written aspect by aspect -- 'image site head write' (the file, its directories, sshd on VM_BAKE_SSH_PORT), 'image site user write' (the template's users with the host key, doas for them when the template lists doas), 'image site env write' (the env lines into /etc/profile), 'image site net write' (installurl, root locked, the bake's address and the seed hook as hostname.vio0), 'image site firsttime write' (rc.firsttime: the packages, each checked, the report line, power off; the file made executable). autoinstall(8) runs install.site chrooted in the installed system; every writer reads the template at generation time and appends to the one file, so the acts run in this order
+# @summary The site set's install.site, VM_BAKE_IMAGE_DIR/<image>/site.d/install.site, written aspect by aspect -- 'image site head write' (the file, its directories, sshd on VM_BAKE_SSH_PORT), 'image site user write' (the template's users with the host key, doas for them when the template lists doas), 'image site env write' (the env lines into /etc/profile), 'image site net write' (installurl, root locked, the bake's address and the seed hook as hostname.vio0), 'image site daemon write', 'image site print write' (cups client.conf when the template lists 'print cups'), 'image site firsttime write' (rc.firsttime: the packages, each checked, the report line, power off; the file made executable). autoinstall(8) runs install.site chrooted in the installed system; every writer reads the template at generation time and appends to the one file, so the acts run in this order
 # @group   image
 # @internal
 # @see     image install
@@ -2362,6 +2566,7 @@ _image_response_write1() {
 # @see     image site user write
 # @see     image site env write
 # @see     image site net write
+# @see     image site print write
 # @see     image site firsttime write
 # @see     image site pack
 #@end
@@ -2371,6 +2576,7 @@ ___image_site_write1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image site env write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image site net write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image site daemon write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image site print write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image site firsttime write $(sq "$1")"
 }
 
@@ -2382,28 +2588,17 @@ ___image_site_write1() {
 # @see     image site write
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_SSH_PORT  the port sshd listens on in every guest
-# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_site_head_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 svc="" x11=no
-	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
-	cur=$t
-	while test "$cur" != empty && test "$n" -lt 32; do
-		chain="$cur${chain:+ $chain}"
-		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
-		cur=$p; n=$((n + 1))
-	done
-	svc=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
-	printf '%s\n' "$svc" | grep -qx 'display x' && x11=yes
+	local dir="$VM_BAKE_IMAGE_DIR/$1"
 	printf '%s\n' "install -d -m 700 '$dir/site.d' || exit 1"
 	printf '%s\n' "cat > '$dir/site.d/install.site' <<'EOF_SITE'"
 	printf '%s\n' '#!/bin/sh' '# written by vm-bake (image site write) -- run by autoinstall(8), chrooted in the installed system' 'set -e'
 	printf '%s\n' 'install -d -m 755 /etc/ssh/authorized_keys /etc/vm-bake /usr/local/libexec'
 	printf '%s\n' "sed -i -E 's/^[[:space:]]*(Port|PermitRootLogin|PasswordAuthentication|KbdInteractiveAuthentication|AuthorizedKeysFile|X11Forwarding)[[:space:]]/#&/' /etc/ssh/sshd_config"
 	printf '%s\n' "cat >> /etc/ssh/sshd_config <<'EOF_SSHD'" "Port $VM_BAKE_SSH_PORT" "PermitRootLogin no" "PasswordAuthentication no" "KbdInteractiveAuthentication no" "AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys"
-	test "$x11" = no || printf '%s\n' "X11Forwarding yes"
 	printf '%s\n' "EOF_SSHD" "EOF_SITE"
-	printf '%s\n' "printf '# image %s: install.site begun -- sshd on %s, X11 %s\\n' $(sq "$1") '$VM_BAKE_SSH_PORT' '$x11' >&2"
+	printf '%s\n' "printf '# image %s: install.site begun -- sshd on %s, no X11 forwarding\\n' $(sq "$1") '$VM_BAKE_SSH_PORT' >&2"
 }
 
 #@help _image_site_user_write1
@@ -2429,7 +2624,7 @@ _image_site_user_write1() {
 	users=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	awk -v base="$VM_BAKE_BASE" -v family=package -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx doas && doas=yes
 	test -n "$users" || { printf '%s\n' "# image $1: no users in $t -- install.site makes none"; return 0; }
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	keytext=$(cat "$key" 2>/dev/null || true)
 	printf '%s\n' "cat >> '$dir/site.d/install.site' <<'EOF_SITE'"
 	IFS='
@@ -2479,20 +2674,32 @@ _image_site_env_write1() {
 
 #@help _image_site_net_write1
 # @command image site net write <image>
-# @summary Act terminal: appended to install.site -- installurl (cdn.openbsd.org), root locked (usermod -p '*'), the bake's address and netmask under /etc/vm-bake, and the seed hook /usr/local/libexec/vm-bake-seed as the one line of /etc/hostname.vio0: at every boot it looks on cd0 and cd1 for a seed CD (guest seed write autoinstall -- the marker vm-bake-seed, address, netmask, myname, mygate, resolv.conf and the ssh host key), takes what it finds and configures vio0; without a seed the bake's address holds. The two CD devices are two calls of one function in the hook, no loop
+# @summary Act terminal: appended to install.site -- installurl (cdn.openbsd.org), root locked (usermod -p '*'), ntpd.conf with the host as the one server (the gateway of the template's switch, its record read at generation time), the bake's address and netmask under /etc/vm-bake, and the seed hook /usr/local/libexec/vm-bake-seed as the one line of /etc/hostname.vio0: at every boot it looks on cd0 and cd1 for a seed CD (guest seed write autoinstall -- the marker vm-bake-seed, address, netmask, myname, mygate, resolv.conf and the ssh host key), takes what it finds and configures vio0; without a seed the bake's address holds. The two CD devices are two calls of one function in the hook, no loop
 # @group   image
 # @internal
 # @see     image site write
 # @see     guest seed write autoinstall
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_FIRSTBOOT_ADDRESS  the bake's address, with prefix length
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
 #@end
 _image_site_net_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" mask=""
+	local dir="$VM_BAKE_IMAGE_DIR/$1" mask="" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image site net write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	mask=$(printf '%s\n' "${VM_BAKE_FIRSTBOOT_ADDRESS#*/}" | awk '{ m = $1 ? 4294967296 - 2 ^ (32 - $1) : 0; printf "%d.%d.%d.%d", int(m / 16777216) % 256, int(m / 65536) % 256, int(m / 256) % 256, m % 256 }')
 	printf '%s\n' "cat >> '$dir/site.d/install.site' <<'EOF_SITE'"
 	printf '%s\n' "printf '%s\\n' 'https://cdn.openbsd.org/pub/OpenBSD' > /etc/installurl"
 	printf '%s\n' "usermod -p '*' root"
+	printf '%s\n' "printf '%s\\n' 'server $gw' > /etc/ntpd.conf"
 	printf '%s\n' "printf '%s\\n' '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' > /etc/vm-bake/address" "printf '%s\\n' '$mask' > /etc/vm-bake/netmask"
 	printf '%s\n' "cat > /usr/local/libexec/vm-bake-seed <<'EOF_SEED'" '#!/bin/sh' "# written by vm-bake (image site net write) -- the one line of /etc/hostname.vio0: a seed CD (guest seed write autoinstall) names, addresses and keys this guest; without one, the address of the bake" 'a=$(cat /etc/vm-bake/address) m=$(cat /etc/vm-bake/netmask)' 'seed() {' '	mount -r -t cd9660 "/dev/${1}a" /mnt 2>/dev/null || return 0' '	if test -f /mnt/vm-bake-seed; then' '		a=$(cat /mnt/address) m=$(cat /mnt/netmask)' '		cp /mnt/myname /mnt/mygate /mnt/resolv.conf /etc/' '		install -m 600 /mnt/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key' '		install -m 644 /mnt/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub' '		hostname "$(cat /etc/myname)"' '	fi' '	umount /mnt' '}' 'seed cd0' 'seed cd1' 'ifconfig vio0 inet "$a" netmask "$m" up' "EOF_SEED"
 	printf '%s\n' "chmod 755 /usr/local/libexec/vm-bake-seed" "printf '%s\\n' '!/usr/local/libexec/vm-bake-seed' > /etc/hostname.vio0"
@@ -2693,13 +2900,13 @@ __image_make_alpine1() {
 
 #@help __image_make_alpine2
 # @command image make alpine <template> <version>
-# @summary Bake an Alpine image from the template under the version: the image is img:<template>:<version>, handed to 'image make alpine from' -- the same three spellings as 'image make linux' (the full name alone, or a name of its own as third word)
+# @summary Bake an Alpine image from the template under the version: the image is img:<template>:<version>, handed to 'image make alpine from' -- the same three spellings as 'image make debian' (the full name alone, or a name of its own as third word)
 # @group   image
 # @param   version  the version field of the image name, a word of [A-Za-z0-9_.+-]
 # @example vm-bake image make alpine alpine-dev v1
 # @see     image make alpine from
 # @see     image make openbsd
-# @see     image make linux
+# @see     image make debian
 # @see     image list
 #@end
 __image_make_alpine2() {
@@ -2822,18 +3029,20 @@ ___image_install_apkovl1() {
 	srcs=$(awk -v base="$VM_BAKE_BASE" -v family=source -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	test -z "$srcs" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note $(sq "image $1: source lines are apt sources, an Alpine image takes its packages from the repositories setup-apkrepos picks: $(printf '%s' "$srcs" | awk '{ print $1 }' | tr '\n' ' ')")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay pack $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image switch ensure $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link write $(sq "$VM_BAKE_FIRSTBOOT")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest install $(sq "$VM_BAKE_FIRSTBOOT") $(sq "$iso")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image console watch $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot gone"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link drop $(sq "$VM_BAKE_FIRSTBOOT")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot log place $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image firstboot conf drop"
 }
 
 #@help ___image_overlay_write1
 # @command image overlay write <image>
-# @summary The overlay of the Alpine bake under VM_BAKE_IMAGE_DIR/<image>/overlay.d, written aspect by aspect; everything lies under etc because setup-disk carries the live system's etc onto the disk (lbu package) and nothing else. 'image overlay answer write' (the answer file of setup-alpine and the link that starts the local service), 'image overlay install write' (the live system's hook: setup-alpine unattended, power off), then the first boot's script etc/local.d/vm-bake-firstboot.start -- 'image overlay firstboot write' (its head: nothing on the live tmpfs, the packages added and checked), 'image overlay sshd write', 'image overlay user write', 'image overlay env write', 'image overlay file write' (the template's files from their staging), 'image overlay view write' (the modules, the view's fstab lines), 'image overlay net write' (root locked, the bake's address, the seed hook as the up command of eth0), 'image overlay report write' (the report line on the console, power off, both hooks executable). Every writer reads the template at generation time and appends to the one file, so the acts run in this order
+# @summary The overlay of the Alpine bake under VM_BAKE_IMAGE_DIR/<image>/overlay.d, written aspect by aspect; everything lies under etc because setup-disk carries the live system's etc onto the disk (lbu package) and nothing else. 'image overlay answer write' (the answer file of setup-alpine and the link that starts the local service), 'image overlay install write' (the live system's hook: setup-alpine unattended, power off), then the first boot's script etc/local.d/vm-bake-firstboot.start -- 'image overlay firstboot write' (its head: nothing on the live tmpfs, the packages added and checked), 'image overlay sshd write', 'image overlay user write', 'image overlay env write', 'image overlay file write' (the template's files from their staging), 'image overlay view write' (the modules, the view's fstab lines), 'image overlay print write' (cups client.conf when the template lists 'print cups'), 'image overlay net write' (root locked, the bake's address, the seed hook as the up command of eth0), 'image overlay report write' (the report line on the console, power off, both hooks executable). Every writer reads the template at generation time and appends to the one file, so the acts run in this order
 # @group   image
 # @internal
 # @see     image install apkovl
@@ -2845,6 +3054,7 @@ ___image_install_apkovl1() {
 # @see     image overlay env write
 # @see     image overlay file write
 # @see     image overlay daemon write
+# @see     image overlay print write
 # @see     image overlay view write
 # @see     image overlay net write
 # @see     image overlay report write
@@ -2860,6 +3070,7 @@ ___image_overlay_write1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay env write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay file write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay daemon write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay print write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay view write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay net write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image overlay report write $(sq "$1")"
@@ -2867,27 +3078,37 @@ ___image_overlay_write1() {
 
 #@help _image_overlay_answer_write1
 # @command image overlay answer write <image>
-# @summary Act terminal: overlay.d begun -- its directories, the link etc/runlevels/default/local that starts the local service on the live system, the marker etc/.default_boot_services (an apkovl is meant to bring its own runlevels: without the marker the live init adds none of its default services -- devfs, mdev, hwdrivers, modloop -- and setup-disk finds no kernel modules for the filesystems it makes), and etc/vm-bake/answerfile, the answers of setup-alpine -f: no keymap, hostname VM_BAKE_FIRSTBOOT, mdev, eth0 static on VM_BAKE_FIRSTBOOT_ADDRESS with the gateway VM_BAKE_GUEST_GATEWAY, DNS domain VM_BAKE_GUEST_DOMAIN and nameserver VM_BAKE_GUEST_GATEWAY, the host's timezone (/var/db/zoneinfo, else UTC), no proxy, the repositories the first mirror of the list and community (-1 -c), no user (the first boot makes the template's users with their host uids), openssh, chrony, the whole disk vda in the sys mode (-m sys), no lbu and no apk cache
+# @summary Act terminal: overlay.d begun -- its directories, the link etc/runlevels/default/local that starts the local service on the live system, the marker etc/.default_boot_services (an apkovl is meant to bring its own runlevels: without the marker the live init adds none of its default services -- devfs, mdev, hwdrivers, modloop -- and setup-disk finds no kernel modules for the filesystems it makes), and etc/vm-bake/answerfile, the answers of setup-alpine -f: no keymap, hostname VM_BAKE_FIRSTBOOT, mdev, eth0 static on VM_BAKE_FIRSTBOOT_ADDRESS with the gateway the gateway of the template's switch (its record), DNS domain VM_BAKE_GUEST_DOMAIN and nameserver the gateway of the template's switch (its record), the host's timezone (/var/db/zoneinfo, else UTC), no proxy, the repositories the first mirror of the list and community (-1 -c), no user (the first boot makes the template's users with their host uids), openssh, chrony, the whole disk vda in the sys mode (-m sys), no lbu and no apk cache
 # @group   image
 # @internal
 # @see     image overlay write
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_FIRSTBOOT  the throwaway guest's name, the hostname of the installation
 # @env     VM_BAKE_FIRSTBOOT_ADDRESS  the installation's address, with prefix length
-# @env     VM_BAKE_GUEST_GATEWAY  gateway and nameserver of the installation
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line (the bake's gateway is its record's)
 # @env     VM_BAKE_GUEST_DOMAIN  its DNS domain
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_overlay_answer_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" mask="" tz=""
+	local dir="$VM_BAKE_IMAGE_DIR/$1" mask="" tz="" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image overlay answer write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	mask=$(printf '%s\n' "${VM_BAKE_FIRSTBOOT_ADDRESS#*/}" | awk '{ m = $1 ? 4294967296 - 2 ^ (32 - $1) : 0; printf "%d.%d.%d.%d", int(m / 16777216) % 256, int(m / 65536) % 256, int(m / 256) % 256, m % 256 }')
 	IFS= read -r tz 2>/dev/null < /var/db/zoneinfo || tz=UTC
 	printf '%s\n' "install -d -m 755 '$dir/overlay.d/etc/local.d' '$dir/overlay.d/etc/vm-bake' '$dir/overlay.d/etc/runlevels/default' || exit 1"
 	printf '%s\n' "ln -sf /etc/init.d/local '$dir/overlay.d/etc/runlevels/default/local'"
 	printf '%s\n' "touch '$dir/overlay.d/etc/.default_boot_services'"
 	printf '%s\n' "cat > '$dir/overlay.d/etc/vm-bake/answerfile' <<'EOF_ANSWER'"
-	printf '%s\n' "# written by vm-bake (image overlay answer write) -- the answers of setup-alpine -f" "KEYMAPOPTS=none" "HOSTNAMEOPTS=$VM_BAKE_FIRSTBOOT" "DEVDOPTS=mdev" "INTERFACESOPTS=\"auto lo" "iface lo inet loopback" "" "auto eth0" "iface eth0 inet static" "    address ${VM_BAKE_FIRSTBOOT_ADDRESS%/*}" "    netmask $mask" "    gateway $VM_BAKE_GUEST_GATEWAY" "\"" "DNSOPTS=\"-d $VM_BAKE_GUEST_DOMAIN $VM_BAKE_GUEST_GATEWAY\"" "TIMEZONEOPTS=$tz" "PROXYOPTS=none" "APKREPOSOPTS=\"-1 -c\"" "USEROPTS=none" "SSHDOPTS=openssh" "NTPOPTS=chrony" "DISKOPTS=\"-m sys /dev/vda\"" "LBUOPTS=none" "APKCACHEOPTS=none"
+	printf '%s\n' "# written by vm-bake (image overlay answer write) -- the answers of setup-alpine -f" "KEYMAPOPTS=none" "HOSTNAMEOPTS=$VM_BAKE_FIRSTBOOT" "DEVDOPTS=mdev" "INTERFACESOPTS=\"auto lo" "iface lo inet loopback" "" "auto eth0" "iface eth0 inet static" "    address ${VM_BAKE_FIRSTBOOT_ADDRESS%/*}" "    netmask $mask" "    gateway $gw" "\"" "DNSOPTS=\"-d $VM_BAKE_GUEST_DOMAIN $gw\"" "TIMEZONEOPTS=$tz" "PROXYOPTS=none" "APKREPOSOPTS=\"-1 -c\"" "USEROPTS=none" "SSHDOPTS=openssh" "NTPOPTS=chrony" "DISKOPTS=\"-m sys /dev/vda\"" "LBUOPTS=none" "APKCACHEOPTS=none"
 	printf '%s\n' "EOF_ANSWER"
-	printf '%s\n' "printf '# image %s: answerfile -- setup-alpine for %s on %s netmask %s, gateway %s, timezone %s\\n' $(sq "$1") '$VM_BAKE_FIRSTBOOT' '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' '$mask' '$VM_BAKE_GUEST_GATEWAY' '$tz' >&2"
+	printf '%s\n' "printf '# image %s: answerfile -- setup-alpine for %s on %s netmask %s, gateway %s, timezone %s\\n' $(sq "$1") '$VM_BAKE_FIRSTBOOT' '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' '$mask' '$gw' '$tz' >&2"
 }
 
 #@help _image_overlay_install_write1
@@ -2979,7 +3200,7 @@ _image_overlay_user_write1() {
 	users=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	awk -v base="$VM_BAKE_BASE" -v family=package -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx doas && doas=yes
 	test -n "$users" || { printf '%s\n' "# image $1: no users in $t -- the first boot makes none"; return 0; }
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	keytext=$(cat "$key" 2>/dev/null || true)
 	printf '%s\n' "cat >> '$dir/overlay.d/etc/local.d/vm-bake-firstboot.start' <<'EOF_FIRST'"
 	IFS='
@@ -3094,26 +3315,37 @@ _image_overlay_view_write1() {
 
 #@help _image_overlay_net_write1
 # @command image overlay net write <image>
-# @summary Act terminal: appended to the first boot's script -- root locked (passwd -l), the bake's address, netmask and gateway under /etc/vm-bake, the seed hook /usr/local/libexec/vm-bake-seed and /etc/network/interfaces with eth0 manual and the hook as its up command: at every boot the hook looks on sr0 and sr1 for a seed CD (guest seed write autoinstall -- the same CD an OpenBSD guest reads: the marker vm-bake-seed, address, netmask, myname, mygate, resolv.conf and the ssh host key), takes what it finds (the hostname is the first label of myname) and configures eth0 and the default route; without a seed the bake's address holds. The two CD devices are two calls of one function in the hook, no loop
+# @summary Act terminal: chrony.conf with the host as the one server (the gateway of the template's switch) when setup-alpine installed chrony; appended to the first boot's script -- root locked (passwd -l), the bake's address, netmask and gateway under /etc/vm-bake, the seed hook /usr/local/libexec/vm-bake-seed and /etc/network/interfaces with eth0 manual and the hook as its up command: at every boot the hook looks on sr0 and sr1 for a seed CD (guest seed write autoinstall -- the same CD an OpenBSD guest reads: the marker vm-bake-seed, address, netmask, myname, mygate, resolv.conf and the ssh host key), takes what it finds (the hostname is the first label of myname) and configures eth0 and the default route; without a seed the bake's address holds. The two CD devices are two calls of one function in the hook, no loop
 # @group   image
 # @internal
 # @see     image overlay write
 # @see     guest seed write autoinstall
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_FIRSTBOOT_ADDRESS  the bake's address, with prefix length
-# @env     VM_BAKE_GUEST_GATEWAY  the bake's gateway
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line (the bake's gateway is its record's)
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_overlay_net_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" mask=""
+	local dir="$VM_BAKE_IMAGE_DIR/$1" mask="" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image overlay net write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	mask=$(printf '%s\n' "${VM_BAKE_FIRSTBOOT_ADDRESS#*/}" | awk '{ m = $1 ? 4294967296 - 2 ^ (32 - $1) : 0; printf "%d.%d.%d.%d", int(m / 16777216) % 256, int(m / 65536) % 256, int(m / 256) % 256, m % 256 }')
 	printf '%s\n' "cat >> '$dir/overlay.d/etc/local.d/vm-bake-firstboot.start' <<'EOF_FIRST'"
 	printf '%s\n' "passwd -l root"
-	printf '%s\n' "printf '%s\\n' '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' > /etc/vm-bake/address" "printf '%s\\n' '$mask' > /etc/vm-bake/netmask" "printf '%s\\n' '$VM_BAKE_GUEST_GATEWAY' > /etc/vm-bake/gateway"
+	printf '%s\n' "test ! -d /etc/chrony || printf '%s\\n' 'server $gw iburst' 'driftfile /var/lib/chrony/chrony.drift' 'rtcsync' 'makestep 1 3' > /etc/chrony/chrony.conf"
+	printf '%s\n' "printf '%s\\n' '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' > /etc/vm-bake/address" "printf '%s\\n' '$mask' > /etc/vm-bake/netmask" "printf '%s\\n' '$gw' > /etc/vm-bake/gateway"
 	printf '%s\n' "cat > /usr/local/libexec/vm-bake-seed <<'EOF_SEED'" '#!/bin/sh' "# written by vm-bake (image overlay net write) -- the up command of eth0: a seed CD (guest seed write autoinstall) names, addresses and keys this guest; without one, the address of the bake" 'a=$(cat /etc/vm-bake/address) m=$(cat /etc/vm-bake/netmask) g=$(cat /etc/vm-bake/gateway)' 'seed() {' '	mount -r -t iso9660 "$1" /media/vmbake 2>/dev/null || return 0' '	if test -f /media/vmbake/vm-bake-seed; then' '		a=$(cat /media/vmbake/address) m=$(cat /media/vmbake/netmask) g=$(cat /media/vmbake/mygate)' '		cut -d. -f1 /media/vmbake/myname > /etc/hostname' '		cp /media/vmbake/resolv.conf /etc/resolv.conf' '		install -m 600 /media/vmbake/ssh_host_ed25519_key /etc/ssh/ssh_host_ed25519_key' '		install -m 644 /media/vmbake/ssh_host_ed25519_key.pub /etc/ssh/ssh_host_ed25519_key.pub' '		hostname -F /etc/hostname' '	fi' '	umount /media/vmbake' '}' 'seed /dev/sr0' 'seed /dev/sr1' 'ifconfig eth0 "$a" netmask "$m" up' 'route add default gw "$g" 2>/dev/null || true' "EOF_SEED"
 	printf '%s\n' "chmod 755 /usr/local/libexec/vm-bake-seed"
 	printf '%s\n' "cat > /etc/network/interfaces <<'EOF_IF'" "auto lo" "iface lo inet loopback" "" "auto eth0" "iface eth0 inet manual" "    up /usr/local/libexec/vm-bake-seed" "EOF_IF"
 	printf '%s\n' "EOF_FIRST"
-	printf '%s\n' "printf '# image %s: the first boot -- root locked, %s netmask %s gateway %s as the bake address, the seed hook as the up command of eth0\\n' $(sq "$1") '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' '$mask' '$VM_BAKE_GUEST_GATEWAY' >&2"
+	printf '%s\n' "printf '# image %s: the first boot -- root locked, chrony on the host, %s netmask %s gateway %s as the bake address, the seed hook as the up command of eth0\\n' $(sq "$1") '${VM_BAKE_FIRSTBOOT_ADDRESS%/*}' '$mask' '$gw' >&2"
 }
 
 #@help _image_overlay_report_write1
@@ -3284,37 +3516,18 @@ _image_seed_meta_write1() {
 
 #@help _image_seed_net_write1
 # @command image seed net write <image>
-# @summary Act terminal: the seed's network-config (v2) for the first boot -- the interface matched by the MAC 58:9c:fc:<octets 2-4 of VM_BAKE_FIRSTBOOT_ADDRESS>, that address static, the default route and the nameserver VM_BAKE_GUEST_GATEWAY. Without it cloud-init asks DHCP, the switch has none, and apt resolves nothing: the packages of the template would stay uninstalled
+# @summary Act terminal: the seed's network-config (v2) for the first boot -- the interface matched by the MAC 58:9c:fc:<octets 2-4 of VM_BAKE_FIRSTBOOT_ADDRESS>, that address static, the default route and the nameserver the gateway of the template's switch (its record). Without it cloud-init asks DHCP, the switch has none, and apt resolves nothing: the packages of the template would stay uninstalled
 # @group   image
 # @internal
 # @see     image seed write
 # @see     image firstboot conf write
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
 # @env     VM_BAKE_FIRSTBOOT_ADDRESS  the throwaway guest's address with prefix length
-# @env     VM_BAKE_GUEST_GATEWAY  gateway and nameserver of the guests' switch
-#@end
-_image_seed_net_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" addr="$VM_BAKE_FIRSTBOOT_ADDRESS" mac=""
-	mac=$(printf '%s' "${addr%/*}" | awk -F. '{ printf "58:9c:fc:%02x:%02x:%02x", $2, $3, $4 }')
-	printf '%s\n' "cat > '$dir/seed/network-config' <<'EOF_NET'"
-	printf '%s\n' "version: 2" "ethernets:" "  net0:" "    match:" "      macaddress: '$mac'" "    set-name: net0" "    dhcp4: false" "    addresses:" "      - $addr" "    routes:" "      - to: default" "        via: $VM_BAKE_GUEST_GATEWAY" "    nameservers:" "      addresses:" "        - $VM_BAKE_GUEST_GATEWAY"
-	printf '%s\n' "EOF_NET"
-	printf '%s\n' "printf '# image %s: first boot on %s (%s), gateway %s\\n' '$1' '$addr' '$mac' '$VM_BAKE_GUEST_GATEWAY' >&2"
-}
-
-#@help _image_seed_user_write1
-# @command image seed user write <image>
-# @summary Act terminal: user-data begins -- '#cloud-config', root disabled, no password login, the package index refreshed; the template's packages; its users (uid host is the uid of that user on this host) with bash, a locked password and the public key VM_BAKE_HOST_KEY as authorized key, with passwordless sudo when sudo is among the packages. The template is read at generation time
-# @group   image
-# @internal
-# @see     image seed write
-# @see     image user make
-# @env     VM_BAKE_IMAGE_DIR  the image's directory
-# @env     VM_BAKE_HOST_KEY  the public key file; a leading ~/ is the invoking user's home
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line (the bake's gateway is its record's)
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
-_image_seed_user_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 pkgs="" users="" key="$VM_BAKE_HOST_KEY" keytext="" line="" u="" s="" uid="" sudo=no
+_image_seed_net_write1() {
+	local dir="$VM_BAKE_IMAGE_DIR/$1" addr="$VM_BAKE_FIRSTBOOT_ADDRESS" mac="" t="" cur="" chain="" p="" n=0 sw="" gw=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
 	while test "$cur" != empty && test "$n" -lt 32; do
@@ -3322,13 +3535,46 @@ _image_seed_user_write1() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image seed net write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
+	mac=$(guest_mac "$addr")
+	printf '%s\n' "cat > '$dir/seed/network-config' <<'EOF_NET'"
+	printf '%s\n' "version: 2" "ethernets:" "  net0:" "    match:" "      macaddress: '$mac'" "    set-name: net0" "    dhcp4: false" "    addresses:" "      - $addr" "    routes:" "      - to: default" "        via: $gw" "    nameservers:" "      addresses:" "        - $gw"
+	printf '%s\n' "EOF_NET"
+	printf '%s\n' "printf '# image %s: first boot on %s (%s), gateway %s\\n' '$1' '$addr' '$mac' '$gw' >&2"
+}
+
+#@help _image_seed_user_write1
+# @command image seed user write <image>
+# @summary Act terminal: user-data begins -- '#cloud-config', root disabled, no password login, the host's time zone (/var/db/zoneinfo, else UTC), the host as the one ntp server (systemd-timesyncd, the gateway of the template's switch), the package index refreshed; the template's packages; its users (uid host is the uid of that user on this host) with bash, a locked password and the public key VM_BAKE_HOST_KEY as authorized key, with passwordless sudo when sudo is among the packages. The template is read at generation time
+# @group   image
+# @internal
+# @see     image seed write
+# @see     image user make
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_HOST_KEY  the public key file, one key per line (authorized_keys form, comments with #), every line a key of every user; a leading ~/ is the invoking user's home
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+#@end
+_image_seed_user_write1() {
+	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 pkgs="" users="" key="$VM_BAKE_HOST_KEY" keytext="" line="" u="" s="" uid="" sudo=no tz="" sw="" gw=""
+	IFS= read -r tz 2>/dev/null < /var/db/zoneinfo || tz=UTC
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image seed user write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	pkgs=$(awk -v base="$VM_BAKE_BASE" -v family=package -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	users=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	printf '%s\n' "$pkgs" | grep -qx sudo && sudo=yes
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
-	keytext=$(cat "$key" 2>/dev/null || true)
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
+	keytext=$(grep -Ev '^[[:space:]]*(#|$)' "$key" 2>/dev/null || true)
 	printf '%s\n' "cat > '$dir/seed/user-data' <<'EOF_USER'"
-	printf '%s\n' "#cloud-config" "disable_root: true" "ssh_pwauth: false" "package_update: true" "package_upgrade: false"
+	printf '%s\n' "#cloud-config" "disable_root: true" "ssh_pwauth: false" "timezone: $tz" "ntp:" "  enabled: true" "  ntp_client: systemd-timesyncd" "  servers:" "    - $gw" "package_update: true" "package_upgrade: false"
 	if test -n "$pkgs"; then
 		printf '%s\n' "packages:"
 		printf '%s\n' "$pkgs" | sed 's/^/  - /'
@@ -3343,7 +3589,8 @@ _image_seed_user_write1() {
 			test "$s" != host || uid=$(id -u "$u" 2>/dev/null || true)
 			printf '%s\n' "  - name: $u"
 			test -z "$uid" || printf '%s\n' "    uid: $uid"
-			printf '%s\n' "    shell: /bin/bash" "    lock_passwd: true" "    ssh_authorized_keys:" "      - $keytext"
+			printf '%s\n' "    shell: /bin/bash" "    lock_passwd: true" "    ssh_authorized_keys:"
+			test -z "$keytext" || printf '%s\n' "$keytext" | sed 's/^/      - /'
 			test "$sudo" = no || printf '%s\n' "    sudo: ALL=(ALL) NOPASSWD:ALL"
 		done
 	fi
@@ -3352,19 +3599,22 @@ _image_seed_user_write1() {
 
 #@help _image_seed_sshd_write1
 # @command image seed sshd write <image>
-# @summary Act terminal: the write_files of user-data -- /etc/ssh/sshd_config.d/vm-bake.conf (Port VM_BAKE_SSH_PORT, no root, no passwords, AuthorizedKeysFile /etc/ssh/authorized_keys/%u before the home, X11Forwarding when the template says 'service display x'), /etc/ssh/authorized_keys/<user> with VM_BAKE_HOST_KEY for every user of the template, /etc/profile.d/vm-bake.sh from its env lines, and /etc/modules-load.d/vm-bake.conf (9p, 9pnet_virtio) when it says 'service files view'. The template is read at generation time
+# @summary Act terminal: the write_files of user-data -- /etc/ssh/sshd_config.d/vm-bake.conf (Port VM_BAKE_SSH_PORT, no root, no passwords, AuthorizedKeysFile /etc/ssh/authorized_keys/%u before the home, no X11 forwarding: the x session goes through xpra), /etc/ssh/authorized_keys/<user> with VM_BAKE_HOST_KEY for every user of the template, /etc/profile.d/vm-bake.sh from its env lines, /etc/modules-load.d/vm-bake.conf (9p, 9pnet_virtio) when it says 'service files view', and /etc/cups/client.conf (ServerName <gateway>:631, the host's cupsd on the gateway of the template's switch) when it says 'service print cups'. The template is read at generation time
 # @group   image
 # @internal
 # @see     image seed write
 # @see     image ssh write
 # @see     image env write
+# @see     image print write
+# @see     template service add
 # @env     VM_BAKE_IMAGE_DIR  the image's directory
-# @env     VM_BAKE_HOST_KEY  the public key file; a leading ~/ is the invoking user's home
+# @env     VM_BAKE_HOST_KEY  the public key file, one key per line (authorized_keys form, comments with #), every line a key of every user; a leading ~/ is the invoking user's home
 # @env     VM_BAKE_SSH_PORT  the port sshd listens on in every guest of this image
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line (the gateway is the print server)
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _image_seed_sshd_write1() {
-	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 users="" envl="" svc="" key="$VM_BAKE_HOST_KEY" keytext="" line="" u="" view=no x11=no
+	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 users="" envl="" svc="" key="$VM_BAKE_HOST_KEY" keytext="" line="" u="" view=no print=no sw="" gw=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
 	while test "$cur" != empty && test "$n" -lt 32; do
@@ -3376,20 +3626,22 @@ _image_seed_sshd_write1() {
 	envl=$(awk -v base="$VM_BAKE_BASE" -v family=env -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | sed 's/^\([^=]*\)=\(.*\)$/export \1="\2"/')
 	svc=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	printf '%s\n' "$svc" | grep -qx 'files view' && view=yes
-	printf '%s\n' "$svc" | grep -qx 'display x' && x11=yes
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
-	keytext=$(cat "$key" 2>/dev/null || true)
+	printf '%s\n' "$svc" | grep -qx 'print cups' && print=yes
+	sw=$(printf '%s\n' "$svc" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	test "$print" = no || IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image seed sshd write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
+	keytext=$(grep -Ev '^[[:space:]]*(#|$)' "$key" 2>/dev/null || true)
 	printf '%s\n' "cat >> '$dir/seed/user-data' <<'EOF_FILES'"
 	printf '%s\n' "write_files:"
 	printf '%s\n' "  - path: /etc/ssh/sshd_config.d/vm-bake.conf" "    permissions: '0644'" "    content: |" "      Port $VM_BAKE_SSH_PORT" "      PermitRootLogin no" "      PasswordAuthentication no" "      KbdInteractiveAuthentication no" "      LogLevel VERBOSE" "      AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys"
-	test "$x11" = no || printf '%s\n' "      X11Forwarding yes"
 	if test -n "$users"; then
 		IFS='
 '; set -- $users; IFS='
 '
 		for line; do
 			u=${line%% *}
-			printf '%s\n' "  - path: /etc/ssh/authorized_keys/$u" "    permissions: '0644'" "    content: |" "      $keytext"
+			printf '%s\n' "  - path: /etc/ssh/authorized_keys/$u" "    permissions: '0644'" "    content: |"
+			test -z "$keytext" || printf '%s\n' "$keytext" | sed 's/^/      /'
 		done
 	fi
 	if test -n "$envl"; then
@@ -3397,6 +3649,7 @@ _image_seed_sshd_write1() {
 		printf '%s\n' "$envl" | sed 's/^/      /'
 	fi
 	test "$view" = no || printf '%s\n' "  - path: /etc/modules-load.d/vm-bake.conf" "    permissions: '0644'" "    content: |" "      9p" "      9pnet_virtio"
+	test "$print" = no || printf '%s\n' "  - path: /etc/cups/client.conf" "    permissions: '0644'" "    content: |" "      # written by vm-bake (image seed sshd write): the host prints, cupsd on the gateway of the switch $sw" "      ServerName $gw:631"
 	printf '%s\n' "EOF_FILES"
 }
 
@@ -3486,7 +3739,7 @@ __image_check_seed1() {
 
 #@help ___image_seed_write1
 # @command image seed write <image>
-# @summary The NoCloud seed of the bake, VM_BAKE_IMAGE_DIR/<image>/seed.iso: 'image check seed' (a view needs exactly one host-uid user, every file line a dowry that is one file), for each source line of the template its key fetched and verified (image key fetch, image key verify), then the acts -- 'image seed meta write' (meta-data: instance-id bake-<image>, hostname VM_BAKE_FIRSTBOOT), 'image seed net write' (network-config: VM_BAKE_FIRSTBOOT_ADDRESS static on the MAC derived from it, gateway and nameserver VM_BAKE_GUEST_GATEWAY), 'image seed user write' (user-data begins: packages and users of the template), 'image seed source write' (the apt sources with their keys), 'image seed sshd write' (write_files: sshd on VM_BAKE_SSH_PORT without root or passwords, the authorized key of every user, the env lines as /etc/profile.d/vm-bake.sh), 'image seed file write' (the file lines continue write_files), 'image seed check write' (the first boot's package check, its report on the console), 'image seed view write' (the 9p mounts when the template says 'service files view'), 'image seed pack' (power_state poweroff, makefs). The template's rc lines are FreeBSD's rc.conf and are noted, not written (read at generation time)
+# @summary The NoCloud seed of the bake, VM_BAKE_IMAGE_DIR/<image>/seed.iso: 'image check seed' (a view needs exactly one host-uid user, every file line a dowry that is one file), for each source line of the template its key fetched and verified (image key fetch, image key verify), then the acts -- 'image seed meta write' (meta-data: instance-id bake-<image>, hostname VM_BAKE_FIRSTBOOT), 'image seed net write' (network-config: VM_BAKE_FIRSTBOOT_ADDRESS static on the MAC derived from it, gateway and nameserver the gateway of the template's switch (its record)), 'image seed user write' (user-data begins: packages and users of the template), 'image seed source write' (the apt sources with their keys), 'image seed sshd write' (write_files: sshd on VM_BAKE_SSH_PORT without root or passwords, the authorized key of every user, the env lines as /etc/profile.d/vm-bake.sh), 'image seed file write' (the file lines continue write_files), 'image seed check write' (the first boot's package check, its report on the console), 'image seed view write' (the 9p mounts when the template says 'service files view'), 'image seed pack' (power_state poweroff, makefs). The template's rc lines are FreeBSD's rc.conf and are noted, not written (read at generation time)
 # @group   image
 # @internal
 # @see     image firstboot
@@ -3782,7 +4035,7 @@ _image_file_stage_host1() {
 #@end
 _image_file_stage_builder1() {
 	local mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" key="$VM_BAKE_HOST_KEY" t="" cur="" chain="" p="" n=0 d="" dowries="" ssh=""
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	ssh="ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS'"
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
 	cur=$t
@@ -3895,7 +4148,7 @@ __image_check_daemons1() {
 
 #@help _image_daemon_write1
 # @command image daemon write <image>
-# @summary Act terminal (root, host or builder): the template's daemon lines (read at generation time) as rc.d scripts of the image -- /usr/local/etc/rc.d/<name> runs the program under daemon(8) as the user (-u sets HOME, USER and SHELL), supervised with a restart after 5 seconds (-R 5), the supervisor's pid in /var/run/<name>.pid (-P: stop ends the supervisor, which forwards the SIGTERM to the program), stdout and stderr appended to /var/log/<name>.log (-f -o), PATH widened by /usr/local so a bare program name is found; REQUIRE: LOGIN, KEYWORD: shutdown; <name>_enable="YES" appended to rc.conf after 'image rc write'. No daemon lines: a comment
+# @summary Act terminal (root, host or builder): the template's daemon lines (read at generation time) as rc.d scripts of the image -- /usr/local/etc/rc.d/<name> runs the program under daemon(8) as the user (-u sets HOME, USER and SHELL), supervised with a restart after 5 seconds (-R 5), the supervisor's pid in /var/run/<name>.pid (-P: stop ends the supervisor, which forwards the SIGTERM to the program), stdout and stderr appended to /var/log/<name>.log (-f -o; the file made by start_precmd as the user's, mode 640, when it is missing -- daemon(8) creates it 0600 root, and the user could not read the log of their own daemon, andalusia 14.11.), PATH widened by /usr/local so a bare program name is found; REQUIRE: LOGIN, KEYWORD: shutdown; <name>_enable="YES" appended to rc.conf after 'image rc write'. No daemon lines: a comment
 # @group   image
 # @internal
 # @see     image burn
@@ -3920,7 +4173,7 @@ _image_daemon_write1() {
 		name=${line%% *}; rest=${line#* }; user=${rest%% *}; prog=${rest#* }
 		printf '%s\n' "cat > '$mnt/usr/local/etc/rc.d/$name' <<'EOF_RCD'" '#!/bin/sh' "# written by vm-bake (image daemon write) -- the daemon $name of the template $t under daemon(8): as $user, restarted after 5 seconds, its output appended to /var/log/$name.log"
 		printf '%s\n' "# PROVIDE: $name" "# REQUIRE: LOGIN" "# KEYWORD: shutdown" ". /etc/rc.subr" "name=\"$name\"" "rcvar=\"${name}_enable\"" "load_rc_config \"\$name\"" ": \${${name}_enable:=NO}"
-		printf '%s\n' "export PATH=\"/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\"" "pidfile=\"/var/run/$name.pid\"" "command=\"/usr/sbin/daemon\"" "command_args=\"-f -u $user -R 5 -P \${pidfile} -o /var/log/$name.log $prog\"" "run_rc_command \"\$1\"" "EOF_RCD"
+		printf '%s\n' "export PATH=\"/sbin:/bin:/usr/sbin:/usr/bin:/usr/local/sbin:/usr/local/bin\"" "pidfile=\"/var/run/$name.pid\"" "command=\"/usr/sbin/daemon\"" "command_args=\"-f -u $user -R 5 -P \${pidfile} -o /var/log/$name.log $prog\"" "start_precmd=\"${name}_prestart\"" "${name}_prestart() { test -e /var/log/$name.log || install -m 640 -o '$user' -g \"\$(id -gn '$user')\" /dev/null /var/log/$name.log; }" "run_rc_command \"\$1\"" "EOF_RCD"
 		printf '%s\n' "chmod 555 '$mnt/usr/local/etc/rc.d/$name' && printf '%s\\n' '${name}_enable=\"YES\"' >> '$mnt/etc/rc.conf' || exit 1"
 	done
 	printf '%s\n' "printf '# image %s: %s daemons as rc.d scripts, enabled in rc.conf\\n' $(sq "$1") '$(printf '%s\n' "$lines" | grep -c .)' >&2"
@@ -3960,6 +4213,37 @@ _image_site_daemon_write1() {
 	printf '%s\n' "printf '# image %s: install.site -- %s daemons as rc.d scripts, enabled at the first boot\\n' $(sq "$1") '$(printf '%s\n' "$lines" | grep -c .)' >&2"
 }
 
+#@help _image_site_print_write1
+# @command image site print write <image>
+# @summary Act terminal: appended to install.site when the template's resolved services (read at generation time) list 'print cups' -- /etc/cups/client.conf with ServerName <gateway>:631, the host's cupsd on the gateway of the template's switch (service net <switch>, else VM_BAKE_GUEST_SWITCH); the template carries the package cups. Without the service a comment line
+# @group   image
+# @internal
+# @see     image site write
+# @see     image print write
+# @see     template service add
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_image_site_print_write1() {
+	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 svc="" sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	svc=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	printf '%s\n' "$svc" | grep -qx 'print cups' || { printf '%s\n' "# image $1: no 'service print cups' in $t -- install.site writes no cups client.conf"; return 0; }
+	sw=$(printf '%s\n' "$svc" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image site print write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
+	printf '%s\n' "cat >> '$dir/site.d/install.site' <<'EOF_SITE'"
+	printf '%s\n' "install -d -m 755 /etc/cups" "printf '%s\\n' '# written by vm-bake (image site print write): the host prints, cupsd on the gateway of the switch $sw' 'ServerName $gw:631' > /etc/cups/client.conf"
+	printf '%s\n' "EOF_SITE"
+	printf '%s\n' "printf '# image %s: install.site -- cups client.conf, ServerName %s:631 (switch %s)\\n' $(sq "$1") '$gw' '$sw' >&2"
+}
+
 #@help _image_overlay_daemon_write1
 # @command image overlay daemon write <image>
 # @summary Act terminal: the template's daemon lines (read at generation time) as OpenRC scripts in the overlay -- etc/init.d/<name> (command the program's path looked up at start with /usr/local in the path, command_args its arguments, command_user the user with HOME exported as the user's home, command_background with a pidfile under /run, output_log and error_log /var/log/<name>.log, need net), which setup-disk carries onto the disk with etc; 'rc-update add <name> default' appended to the first boot's script after the packages -- the daemon first runs in a guest. No daemon lines: a comment
@@ -3996,6 +4280,37 @@ _image_overlay_daemon_write1() {
 	printf '%s\n' "$lines" | awk 'NF { printf "rc-update add %s default\n", $1 }'
 	printf '%s\n' "EOF_FIRST"
 	printf '%s\n' "printf '# image %s: %s daemons as OpenRC scripts in the overlay, in the default runlevel from the first boot\\n' $(sq "$1") '$(printf '%s\n' "$lines" | grep -c .)' >&2"
+}
+
+#@help _image_overlay_print_write1
+# @command image overlay print write <image>
+# @summary Act terminal: appended to the first boot's script when the template's resolved services (read at generation time) list 'print cups' -- /etc/cups/client.conf with ServerName <gateway>:631, the host's cupsd on the gateway of the template's switch (service net <switch>, else VM_BAKE_GUEST_SWITCH); the template carries the package cups-client. Without the service a comment line
+# @group   image
+# @internal
+# @see     image overlay write
+# @see     image print write
+# @see     template service add
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_image_overlay_print_write1() {
+	local dir="$VM_BAKE_IMAGE_DIR/$1" t="" cur="" chain="" p="" n=0 svc="" sw="" gw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	svc=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	printf '%s\n' "$svc" | grep -qx 'print cups' || { printf '%s\n' "# image $1: no 'service print cups' in $t -- the first boot writes no cups client.conf"; return 0; }
+	sw=$(printf '%s\n' "$svc" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "image overlay print write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
+	printf '%s\n' "cat >> '$dir/overlay.d/etc/local.d/vm-bake-firstboot.start' <<'EOF_FIRST'"
+	printf '%s\n' "install -d -m 755 /etc/cups" "printf '%s\\n' '# written by vm-bake (image overlay print write): the host prints, cupsd on the gateway of the switch $sw' 'ServerName $gw:631' > /etc/cups/client.conf"
+	printf '%s\n' "EOF_FIRST"
+	printf '%s\n' "printf '# image %s: the first boot -- cups client.conf, ServerName %s:631 (switch %s)\\n' $(sq "$1") '$gw' '$sw' >&2"
 }
 
 #@help _image_seed_daemon_write1

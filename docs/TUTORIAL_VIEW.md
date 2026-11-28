@@ -3,19 +3,20 @@
 One topic: how a guest keeps state across rebuilds without owning any.
 There is one home, the host's. A guest whose template says `service files
 view` mounts a *view* of it over virtio-9p as its whole home: a ZFS
-dataset of its own under `VM_BAKE_VIEW_DIR/<guest>`, in the invoking
-user's home on the host, which survives the guest. Of the rest of the
+dataset of its own under `VM_BAKE_VIEW_DIR/<guest>`, in the owner's home
+on the host (`vm-bake help`, the topic Owner: the invoking user, unless vm-bake runs
+for another), which survives the guest. Of the rest of the
 host's home the guest sees what the template's `home` lines allow, as
 nullfs overlays hung into the view at every start. Its repositories are
 clones on its own disk, made from mirrors in the view, and the host
 fetches the commits back.
 
 Prerequisites: a baked image and a guest from `TUTORIAL_FREEBSD.md`,
-`TUTORIAL_LINUX.md` or `TUTORIAL_ALPINE.md` (OpenBSD has no 9p).
+`TUTORIAL_DEBIAN.md` or `TUTORIAL_ALPINE.md` (OpenBSD has no 9p).
 
 ## The datasets of the views, once
 
-The views live beside the dataset that carries the invoking user's home,
+The views live beside the dataset that carries the owner's home,
 under its parent, as a dataset path that reads like `VM_BAKE_VIEW_DIR`
 (`~/vm-bake/guest` by default). Root makes the head once; everything
 below inherits its mount point and belongs to the user:
@@ -50,7 +51,7 @@ template and a rebuild:
     vm-bake guest drop dalmatia
     vm-bake guest make img:freebsd-dev:v2 dalmatia 172.16.100.101/24
     vm-bake guest start dalmatia
-    ssh -p 2222 brj@dalmatia.local 'mount | grep home; ls -la ~'
+    ssh -i <key> -p 2222 brj@dalmatia.local 'mount | grep home; ls -la ~'
 
 `guest make` creates the view when it is missing and keeps it otherwise;
 `guest drop` keeps it too. `guest view drop <guest>` is the command that
@@ -63,10 +64,12 @@ clones.
 say this guest should be -- image, template chain, address, resources,
 the fingerprint of its ssh host key, every list family with its origin.
 With `template home add <t> .vm-bake/db` the guest also reads the
-database's records themselves, read-only. A guest can hold its SOLL
-against what it finds:
+database's records themselves, read-only -- records, not secrets: the
+private halves of the ssh host keys lie beside the database
+(`.secret/<database>`), and no home line can name that tree. A guest can
+hold its SOLL against what it finds:
 
-    ssh -p 2222 brj@dalmatia.local 'cat ~/.vm-bake/GUEST.txt | head -40'
+    ssh -i <key> -p 2222 brj@dalmatia.local 'cat ~/.vm-bake/GUEST.txt | head -40'
 
 ## The dowry
 
@@ -157,3 +160,31 @@ its own word, after the guest:
 A view and a data disk are not alternatives: a template may say `service
 files view` and give the guest a data disk `docker` beside it. What they
 share is the rule that a guest owns no state the host did not decide.
+
+## Shares of the host
+
+A home line hangs a directory of the owner's home into the view. What
+lies outside that home -- the host's logs, a dataset of its own -- comes
+to the guest as a *share*: a virtio-9p device beside the view, read-only,
+mounted on a path in the guest's home. One line in the template:
+
+    vm-bake template share add freebsd-dev hostlog /var/log .host/var/log
+    vm-bake template share show freebsd-dev
+
+The name is the tag of the device, the source an absolute directory of
+the host, the path relative to the home in the view. A share carries one
+dataset: 9p tells files apart by their inode number alone, so a second
+dataset under the same share would answer with the wrong files -- a
+dataset below the source shows as an empty directory, and gets a line of
+its own. bhyve itself refuses every write on a share (`ro` on the
+device), whatever the guest mounts; what the guest may read is decided on
+the host, by the rights of the files against the guest user's uid.
+
+`guest start` carries the lines: `guest check shares` refuses a share
+without a view, more than seven, a name or path listed twice, a path
+inside a home line and a source that is no directory; then the devices
+are written into the guest's configuration (functions 1 onward of
+`VM_BAKE_VIEW_SLOT`) and the mount points and fstab lines (`ro,failok`)
+into the view and the clone. A line added or dropped costs a stop and a
+start, no new image; a start whose lines did not change leaves the disk
+alone.

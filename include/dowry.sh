@@ -29,7 +29,7 @@
 
 #@help ___dowry_add2
 # @command dowry add <dowry> <source>
-# @summary Keep an object in the database under a name: the name is a word, the source is there and readable; then the object copied into the database with its source and the date beside it. An existing dowry of that name is replaced, so this is also how a dowry is refreshed
+# @summary Keep an object in the database under a name: the name is a word, the source is there and readable; then the object copied into the database with its source and the date beside it, and every guest whose template hands this dowry out with 'copy overwrite' gets it placed into its view at once (guest dowry place overwrite), running or not -- the view is the host's dataset. An existing dowry of that name is replaced, so this is also how a dowry is refreshed; without the placing, a refreshed dowry reached a running guest only at its next start (dalmatia kept a CLAUDE.md of the 09.11. until the 17.11.)
 # @group   dowry
 # @example vm-bake dowry add claude-state /home/brj/vm-bake/guest/dalmatia/.claude
 # @see     dowry drop
@@ -40,6 +40,36 @@ ___dowry_add2() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" dowry name valid $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" dowry source valid $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" dowry place $(sq "$1") $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" dowry refresh views $(sq "$1")"
+}
+
+#@help ___dowry_refresh_views1
+# @command dowry refresh views <dowry>
+# @summary Batch: for every guest record whose template (read at generation time over the chain) hands the dowry out with 'copy overwrite', one 'guest dowry place overwrite <guest>'; no such guest is a comment. The idem lines are left alone: what a guest made of an idem dowry is its own
+# @group   dowry
+# @internal
+# @see     dowry add
+# @see     guest dowry place
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+___dowry_refresh_views1() {
+	local g="" img="" t="" cur="" chain="" p="" n=0 any=no
+	for g in "$VM_BAKE_BASE"/guest/*/; do
+		g=${g%/}; g=${g##*/}
+		test -f "$VM_BAKE_BASE/guest/$g/image" || continue
+		IFS= read -r img < "$VM_BAKE_BASE/guest/$g/image"
+		IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+		cur=$t; chain=""; n=0
+		while test "$cur" != empty && test "$n" -lt 32; do
+			chain="$cur${chain:+ $chain}"
+			IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+			cur=$p; n=$((n + 1))
+		done
+		awk -v base="$VM_BAKE_BASE" -v family=home -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -q "^copy overwrite $1 " || continue
+		any=yes
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest dowry place overwrite $(sq "$g")"
+	done
+	test "$any" = yes || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "dowry $1: no guest's template hands it out with copy overwrite")"
 }
 
 #@help ___dowry_drop1

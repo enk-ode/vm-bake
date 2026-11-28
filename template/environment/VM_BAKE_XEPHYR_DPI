@@ -1,2 +1,2 @@
 96
-# @summary DPI a Xephyr compartment reports to the guest's program (session create x); raise it for a HiDPI host display.
+# @summary DPI a Xephyr compartment reports to the guest's program (session create x); raise it for a HiDPI host display. One program alone: setenv VM_BAKE_XEPHYR_DPI_<program> <dpi> (the program's name as session create x takes it, every character outside A-Z a-z 0-9 an underscore), then create its session script again.

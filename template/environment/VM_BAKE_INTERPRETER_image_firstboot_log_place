@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the image bake (image firstboot log place), pinned to sudo sh: it copies the first boot's console log into the image's directory. Inspect first: vm-bake setintp image_firstboot_log_place cat.

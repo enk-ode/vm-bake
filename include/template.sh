@@ -3,8 +3,8 @@
 #
 # Copyright (c) 2026 Dr. Johannes Brügmann
 # template.sh - the templates of vm-bake: the build recipe of an image as a
-# record of decisions (base, bake, firmware, resource, and the lists
-# package, rc, user, service, forbid, data, session, daemon), inheriting from a
+# record of decisions (base, bake, firmware, resource, mux, and the lists
+# package, rc, user, service, forbid, data, share, session, app, daemon, log), inheriting from a
 # parent down to the root 'empty'. add stores, drop removes, mask hides an
 # inherited line; show resolves the chain. Checked at bake time, not here.
 
@@ -12,15 +12,16 @@
 # @defgroup template  Templates
 # @order   50
 #   A template is the build recipe of an image: the base (a release, a
-#   stage, a cloud image, an iso), how it is baked, firmware, resources,
+#   stage, a cloud image, an iso), how it is baked, firmware, resources, the multiplexer of its sessions,
 #   and the lists of packages, rc.conf lines, users, host services the
-#   guest may use, what it must not reach, its data disks, session
-#   protocols and the daemons its init starts. Templates inherit: scalars from the nearest ancestor, lists
+#   guest may use, what it must not reach, its data disks, the shares of the host it reads, session
+#   protocols, the applications it offers to the host, the daemons its init starts and where its logs lie. Templates inherit: scalars from the nearest ancestor, lists
 #   as the union of the chain minus the masks. The root 'empty' always
 #   exists and holds nothing.
 #@end
 
 #@help
+# @defcompletion cidr       none
 # @defcompletion template      template
 # @defcompletion parent        none
 # @defcompletion arch          none
@@ -51,8 +52,8 @@
 #@end
 
 TEMPLATE_LAYOUT=""
-TEMPLATE_FAMILIES="package pkgfile port rc env user home service forbid data session tag source file daemon"
-TEMPLATE_LEAVES="base bake firmware resource topology"
+TEMPLATE_FAMILIES="package pkgfile port rc env user home service forbid data share session app tag source file daemon log"
+TEMPLATE_LEAVES="base bake firmware resource topology mux"
 
 #@help _template_list0
 # @command template list
@@ -278,7 +279,7 @@ __template_chain_table2() {
 
 #@help _template_show_head2
 # @command template show head <template> <chain>
-# @summary Display terminal: name and id, parent, the chain, and each scalar (base, bake, firmware, resource, topology) with the template it comes from
+# @summary Display terminal: name and id, parent, the chain, and each scalar (base, bake, firmware, resource, topology, mux) with the template it comes from
 # @group   template
 # @internal
 # @see     template show
@@ -362,7 +363,7 @@ ___template_base_image5() {
 
 #@help ___template_base_iso4
 # @command template base iso <template> <arch> <path> <sha256>
-# @summary The base is an installation medium -- the install ISO of OpenBSD (bake autoinstall), a live ISO of Alpine (bake apkovl), Windows (bake cloud-init via cloudbase-init): the template exists, arch, path and digest are valid; then the record 'iso <arch> <path> <sha256>'
+# @summary The base is an installation medium -- the install ISO of OpenBSD (bake autoinstall), a live ISO of Alpine (bake apkovl), the install ISO of Windows (bake unattend): the template exists, arch, path and digest are valid; then the record 'iso <arch> <path> <sha256>'
 # @group   template
 # @example vm-bake template base iso windows amd64 /data/iso/Win11_24H2_German_x64.iso 0123...cdef
 # @see     template base image
@@ -441,11 +442,25 @@ ___template_bake_apkovl1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf record $(sq "$1") bake apkovl"
 }
 
+#@help ___template_bake_unattend1
+# @command template bake unattend <template>
+# @summary The image is installed by Windows Setup in a throwaway guest: the base is the Windows install ISO as Microsoft ships it (template base iso), the medium is written anew with autounattend.xml and the scripts rendered from the template at its root, Setup installs and reboots, the first logon adds the OpenSSH server, the users and the packages (winget) and powers off, then the disk is sealed: the template exists; then the record. The packages of such a template are winget ids (Mozilla.Thunderbird), its users become administrators with a password, its daemons tasks at startup
+# @group   template
+# @example vm-bake template bake unattend windows
+# @see     template base iso
+# @see     template bake autoinstall
+# @see     image make windows
+#@end
+___template_bake_unattend1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf record $(sq "$1") bake unattend"
+}
+
 #@help __template_bake2
-# @internal dispatch fallback of 'template bake <word> <template>' for a word that is neither chroot, cloud-init, autoinstall nor apkovl: an error line
+# @internal dispatch fallback of 'template bake <word> <template>' for a word that is none of chroot, cloud-init, autoinstall, apkovl and unattend: an error line
 #@end
 __template_bake2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template bake: unknown way $1 (chroot | cloud-init | autoinstall | apkovl)")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template bake: unknown way $1 (chroot | cloud-init | autoinstall | apkovl | unattend)")"
 }
 
 #@help ___template_bake_drop1
@@ -501,6 +516,52 @@ ___template_firmware_drop1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf set $(sq "$1") firmware"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf erase $(sq "$1") firmware"
+}
+
+#@help ___template_mux_screen1
+# @command template mux screen <template>
+# @summary The guests of this template keep a program running under screen: the template exists; then the record. The multiplexer is the guest's side of 'ssh -> multiplexer -> program': 'session create app' wraps a program in it and 'session create x' keeps xpra under it, read over the chain from the nearest template that says so; a chain that says nothing means screen. The template carries the package (screen), 'template package add'
+# @group   template
+# @example vm-bake template mux screen freebsd
+# @see     template mux tmux
+# @see     template mux drop
+# @see     session create app
+#@end
+___template_mux_screen1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf record $(sq "$1") mux screen"
+}
+
+#@help ___template_mux_tmux1
+# @command template mux tmux <template>
+# @summary The guests of this template keep a program running under tmux (in the base system of OpenBSD, a package elsewhere): the template exists; then the record. A tmux session is named like a screen session, with an underscore where the name would carry a colon or a dot (tmux reads both as separators)
+# @group   template
+# @example vm-bake template mux tmux openbsd
+# @see     template mux screen
+# @see     template mux drop
+#@end
+___template_mux_tmux1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf record $(sq "$1") mux tmux"
+}
+
+#@help __template_mux2
+# @internal dispatch fallback of 'template mux <word> <template>' for a word that is neither screen nor tmux: an error line
+#@end
+__template_mux2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template mux: unknown multiplexer $1 (screen | tmux)")"
+}
+
+#@help ___template_mux_drop1
+# @command template mux drop <template>
+# @summary Remove the template's own multiplexer record: the template exists, a multiplexer is set; then 'template leaf erase' -- the template takes the one its chain names again, or screen
+# @group   template
+# @see     template mux screen
+#@end
+___template_mux_drop1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf set $(sq "$1") mux"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template leaf erase $(sq "$1") mux"
 }
 
 #@help ___template_resource4
@@ -621,33 +682,29 @@ _template_leaf_erase2() {
 }
 
 #@help __template_package_add2
-# @command template package add <template> <package>|-
-# @summary Add a package to the template's own list (idempotent); '-' reads names from stdin, one per line, each validated before anything is appended: rewrite to 'template package add stdin <template>', else to 'template package add entry <template> <package>'
+# @command template package add <template> <package>
+# @summary Add a package to the template's own list (idempotent): rewrite to 'template package add entry <template> <package>'. Many at once: 'template package add stdin <template>'
 # @group   template
 # @example vm-bake template package add freebsd-dev vscode
-# @example printf 'vscode\nclaude-code\n' | vm-bake template package add freebsd-dev -
+# @see     template package add stdin
 # @see     template package drop
 # @see     template package mask
 # @see     template package show
 #@end
 __template_package_add2() {
-	if test "$2" = -; then
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template package add stdin $(sq "$1")"
-	else
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template package add entry $(sq "$1") $(sq "$2")"
-	fi
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template package add entry $(sq "$1") $(sq "$2")"
 }
 
 #@help ___template_package_add_stdin1
 # @command template package add stdin <template>
-# @summary The names from stdin (fd 3, bound by the top-level call), every one checked before the first is appended
+# @summary Add the packages named on stdin, one per line, to the template's own list: every name is checked before the first is appended, so a bad line refuses them all
 # @group   template
-# @internal
+# @example printf 'vscode\nclaude-code\n' | vm-bake template package add stdin freebsd-dev
 # @see     template package add
 #@end
 ___template_package_add_stdin1() {
 	local line="" lines=""
-	while IFS= read -r line <&3; do
+	while IFS= read -r line; do
 		test -n "$line" || continue
 		lines="$lines$line
 "
@@ -926,11 +983,11 @@ ___template_tag_show1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template chain table $(sq "$1") tag"
 }
 
-#@help _template_find1
+#@help __template_find1
 # @internal arity-1 sibling of 'template find' (template find <key> -- the key alone): every template whose tags hold the key, whatever the text -- 'template find <key> .'
 #@end
-_template_find1() {
-	_template_find2 "$1" .
+__template_find1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template find $(sq "$1") ."
 }
 
 #@help _template_find2
@@ -1054,15 +1111,21 @@ __template_home_mode_valid1() {
 
 #@help __template_home_valid1
 # @command template home valid <path>
-# @summary The path is relative to a home, plain ([A-Za-z0-9_.+/-]), without .. and not ending in a slash: a comment line, else an error line
+# @summary The path is relative to a home, plain ([A-Za-z0-9_.+/-]), without .. and not ending in a slash, and below the owner's home it neither holds the secret trees beside the database (.secret, the private halves of the ssh host keys) nor lies in them -- no view shows that tree: a comment line, else an error line
 # @group   template
 # @internal
 # @see     template home add
 #@end
 __template_home_valid1() {
-	local ok=yes
+	local ok=yes home="" sec="$(secret_dir)"
+	sec=${sec%/*}
 	case "$1" in ""|/*|*/|..|../*|*/..|*/../*|*[!A-Za-z0-9_.+/-]*) ok=no ;; esac
-	if test "$ok" = yes; then
+	eval "home=~$VM_BAKE_OWNER"; home=$(cd "$home" 2>/dev/null && pwd -P) || home=""
+	case "$sec/" in "$home/$1/"*) test "$ok" = no || ok=secret ;; esac
+	case "$home/$1/" in "$sec/"*) test "$ok" = no || ok=secret ;; esac
+	if test "$ok" = secret; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template home: the path $1 reaches the secret tree $sec, which no view shows")"
+	elif test "$ok" = yes; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "home path $1 valid")"
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template home: invalid path $1 (relative to the home, plain, no ..)")"
@@ -1392,17 +1455,19 @@ ___template_user_show1() {
 
 #@help ___template_service_add3
 # @command template service add <template> <kind> <variant>
-# @summary Add a host service the guest may use to the template's own list: the template exists, kind and variant are valid (display x|rdp|none, audio pulse|sndio|none, clipboard broker|none, files view|none, net <switch>, token none); then 'template line append'
+# @summary Add a host service the guest may use to the template's own list: the template exists, kind and variant are valid (display x|rdp|none, audio pulse|sndio|none, clipboard take|give|none -- a compartment's selection to the host and the host's to the compartment, each its own line, clipboard create, files view|none, net <switch> (a switch record, switch add>, token none, print cups|none -- the guest prints through the host's cupsd on the gateway of its switch, image print write); then 'template line append'
 # @group   template
 # @example vm-bake template service add freebsd-dev display x
-# @example vm-bake template service add freebsd-dev net dev
+# @example vm-bake template service add freebsd-dev net switch0
+# @see     switch add
 # @see     template service drop
 # @see     template service show
-# @see     template forbid add
+# @see     template forbid add net
 #@end
 ___template_service_add3() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template service valid $(sq "$2") $(sq "$3")"
+	test "$2" != net || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" switch check $(sq "$3")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") service $(sq "$2 $3")"
 }
 
@@ -1415,12 +1480,12 @@ ___template_service_add3() {
 #@end
 __template_service_valid2() {
 	local ok=yes
-	case "$1" in display|audio|clipboard|files|net|token) ;; *) ok=no ;; esac
+	case "$1" in display|audio|clipboard|files|net|token|print) ;; *) ok=no ;; esac
 	case "$2" in ""|*[!A-Za-z0-9_.-]*) ok=no ;; esac
 	if test "$ok" = yes; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'service $1 $2 valid'"
 	else
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template service: invalid service $1 $2 (display|audio|clipboard|files|net|token <word>)")"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template service: invalid service $1 $2 (display|audio|clipboard|files|net|token|print <word>)")"
 	fi
 }
 
@@ -1459,100 +1524,286 @@ ___template_service_show1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template chain table $(sq "$1") service"
 }
 
-#@help ___template_forbid_add2
-# @internal arity-2 sibling of 'template forbid add' (a kind without argument: usb): the template exists, the kind is valid; then 'template line append'
-#@end
-___template_forbid_add2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid valid $(sq "$2")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") forbid $(sq "$2")"
-}
-
-#@help ___template_forbid_add3
-# @command template forbid add <template> <kind> [<argument>]
-# @summary Add what the guest must not reach to the template's own list -- the list the witness module proves: usb (no device passthrough), net <cidr> (the network), switch <name> (the vm-bhyve switch): the template exists, kind and argument are valid; then 'template line append'
+#@help ___template_forbid_add_usb1
+# @command template forbid add usb <template>
+# @summary Add usb (no device passthrough) to what the guest must not reach, the template's own list the witness module proves: the template exists; then 'template line append'
 # @group   template
-# @example vm-bake template forbid add freebsd-dev usb
-# @example vm-bake template forbid add freebsd-dev net 192.168.1.0/24
-# @see     template forbid drop
-# @see     template forbid mask
+# @example vm-bake template forbid add usb freebsd-dev
+# @see     template forbid drop usb
+# @see     template forbid mask usb
+# @see     template forbid unmask usb
 # @see     template forbid show
 #@end
-___template_forbid_add3() {
+___template_forbid_add_usb1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid valid $(sq "$2") $(sq "$3")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") forbid $(sq "$2 $3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") forbid 'usb'"
 }
 
-#@help __template_forbid_valid1
-# @internal arity-1 sibling of 'template forbid valid': the kind without argument is usb: a comment line, else an error line
+#@help ___template_forbid_add_net2
+# @command template forbid add net <template> <cidr>
+# @summary Add net <cidr> (the network) to what the guest must not reach, the template's own list the witness module proves: the template exists, the argument is a plain word; then 'template line append'
+# @group   template
+# @example vm-bake template forbid add net freebsd-dev 192.0.2.0/24
+# @see     template forbid drop net
+# @see     template forbid mask net
+# @see     template forbid unmask net
+# @see     template forbid show
 #@end
-__template_forbid_valid1() {
-	if test "$1" = usb; then
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'forbid $1 valid'"
-	else
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid: $1 takes an argument or is unknown (usb | net <cidr> | switch <name>)")"
-	fi
+___template_forbid_add_net2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid argument valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") forbid $(sq "net $2")"
 }
 
-#@help __template_forbid_valid2
-# @command template forbid valid <kind> [<argument>]
-# @summary The kind with argument is net (a CIDR) or switch (a name), the argument a plain word: a comment line, else an error line
+#@help ___template_forbid_add_switch2
+# @command template forbid add switch <template> <name>
+# @summary Add switch <name> (the vm-bhyve switch) to what the guest must not reach, the template's own list the witness module proves: the template exists, the argument is a plain word, the switch has a record; then 'template line append'
+# @group   template
+# @example vm-bake template forbid add switch freebsd-dev public
+# @see     template forbid drop switch
+# @see     template forbid mask switch
+# @see     template forbid unmask switch
+# @see     template forbid show
+#@end
+___template_forbid_add_switch2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid argument valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" switch check $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") forbid $(sq "switch $2")"
+}
+
+#@help ___template_forbid_drop_usb1
+# @command template forbid drop usb <template>
+# @summary Remove the entry usb (no device passthrough) from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+# @group   template
+# @example vm-bake template forbid drop usb freebsd-dev
+# @see     template forbid add usb
+# @see     template forbid mask usb
+# @see     template forbid unmask usb
+# @see     template forbid show
+#@end
+___template_forbid_drop_usb1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") forbid 'usb'"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") forbid 'usb'"
+}
+
+#@help ___template_forbid_drop_net2
+# @command template forbid drop net <template> <cidr>
+# @summary Remove the entry net <cidr> (the network) from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+# @group   template
+# @example vm-bake template forbid drop net freebsd-dev 192.0.2.0/24
+# @see     template forbid add net
+# @see     template forbid mask net
+# @see     template forbid unmask net
+# @see     template forbid show
+#@end
+___template_forbid_drop_net2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") forbid $(sq "net $2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") forbid $(sq "net $2")"
+}
+
+#@help ___template_forbid_drop_switch2
+# @command template forbid drop switch <template> <name>
+# @summary Remove the entry switch <name> (the vm-bhyve switch) from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+# @group   template
+# @example vm-bake template forbid drop switch freebsd-dev public
+# @see     template forbid add switch
+# @see     template forbid mask switch
+# @see     template forbid unmask switch
+# @see     template forbid show
+#@end
+___template_forbid_drop_switch2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") forbid $(sq "switch $2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") forbid $(sq "switch $2")"
+}
+
+#@help ___template_forbid_mask_usb1
+# @command template forbid mask usb <template>
+# @summary Hide the inherited entry usb (no device passthrough) in this template and below: the template exists; then 'template line mask'
+# @group   template
+# @example vm-bake template forbid mask usb freebsd-dev
+# @see     template forbid add usb
+# @see     template forbid drop usb
+# @see     template forbid unmask usb
+# @see     template forbid show
+#@end
+___template_forbid_mask_usb1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") forbid 'usb'"
+}
+
+#@help ___template_forbid_mask_net2
+# @command template forbid mask net <template> <cidr>
+# @summary Hide the inherited entry net <cidr> (the network) in this template and below: the template exists, the argument is a plain word; then 'template line mask'
+# @group   template
+# @example vm-bake template forbid mask net freebsd-dev 192.0.2.0/24
+# @see     template forbid add net
+# @see     template forbid drop net
+# @see     template forbid unmask net
+# @see     template forbid show
+#@end
+___template_forbid_mask_net2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid argument valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") forbid $(sq "net $2")"
+}
+
+#@help ___template_forbid_mask_switch2
+# @command template forbid mask switch <template> <name>
+# @summary Hide the inherited entry switch <name> (the vm-bhyve switch) in this template and below: the template exists, the argument is a plain word; then 'template line mask'
+# @group   template
+# @example vm-bake template forbid mask switch freebsd-dev public
+# @see     template forbid add switch
+# @see     template forbid drop switch
+# @see     template forbid unmask switch
+# @see     template forbid show
+#@end
+___template_forbid_mask_switch2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid argument valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") forbid $(sq "switch $2")"
+}
+
+#@help ___template_forbid_unmask_usb1
+# @command template forbid unmask usb <template>
+# @summary Take the mask on the entry usb (no device passthrough) back: the template exists, the line is masked here; then 'template line unmask'
+# @group   template
+# @example vm-bake template forbid unmask usb freebsd-dev
+# @see     template forbid add usb
+# @see     template forbid drop usb
+# @see     template forbid mask usb
+# @see     template forbid show
+#@end
+___template_forbid_unmask_usb1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") forbid 'usb'"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") forbid 'usb'"
+}
+
+#@help ___template_forbid_unmask_net2
+# @command template forbid unmask net <template> <cidr>
+# @summary Take the mask on the entry net <cidr> (the network) back: the template exists, the argument is a plain word, the line is masked here; then 'template line unmask'
+# @group   template
+# @example vm-bake template forbid unmask net freebsd-dev 192.0.2.0/24
+# @see     template forbid add net
+# @see     template forbid drop net
+# @see     template forbid mask net
+# @see     template forbid show
+#@end
+___template_forbid_unmask_net2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid argument valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") forbid $(sq "net $2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") forbid $(sq "net $2")"
+}
+
+#@help ___template_forbid_unmask_switch2
+# @command template forbid unmask switch <template> <name>
+# @summary Take the mask on the entry switch <name> (the vm-bhyve switch) back: the template exists, the argument is a plain word, the line is masked here; then 'template line unmask'
+# @group   template
+# @example vm-bake template forbid unmask switch freebsd-dev public
+# @see     template forbid add switch
+# @see     template forbid drop switch
+# @see     template forbid mask switch
+# @see     template forbid show
+#@end
+___template_forbid_unmask_switch2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid argument valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") forbid $(sq "switch $2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") forbid $(sq "switch $2")"
+}
+
+#@help __template_forbid_add2
+# @command template forbid add <kind> <template> [<argument>]
+# @summary The kind comes first and is usb, net or switch, each with its own arguments; any other word, or a kind with the wrong number of arguments: an error line naming the three forms
 # @group   template
 # @internal
-# @see     template forbid add
+# @see     template forbid add usb
 #@end
-__template_forbid_valid2() {
+__template_forbid_add2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid add: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_add3
+# @internal arity-3 sibling of 'template forbid add' (an unknown kind with an argument): the same error line
+#@end
+__template_forbid_add3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid add: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_drop2
+# @command template forbid drop <kind> <template> [<argument>]
+# @summary The kind comes first and is usb, net or switch, each with its own arguments; any other word, or a kind with the wrong number of arguments: an error line naming the three forms
+# @group   template
+# @internal
+# @see     template forbid drop usb
+#@end
+__template_forbid_drop2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid drop: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_drop3
+# @internal arity-3 sibling of 'template forbid drop' (an unknown kind with an argument): the same error line
+#@end
+__template_forbid_drop3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid drop: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_mask2
+# @command template forbid mask <kind> <template> [<argument>]
+# @summary The kind comes first and is usb, net or switch, each with its own arguments; any other word, or a kind with the wrong number of arguments: an error line naming the three forms
+# @group   template
+# @internal
+# @see     template forbid mask usb
+#@end
+__template_forbid_mask2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid mask: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_mask3
+# @internal arity-3 sibling of 'template forbid mask' (an unknown kind with an argument): the same error line
+#@end
+__template_forbid_mask3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid mask: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_unmask2
+# @command template forbid unmask <kind> <template> [<argument>]
+# @summary The kind comes first and is usb, net or switch, each with its own arguments; any other word, or a kind with the wrong number of arguments: an error line naming the three forms
+# @group   template
+# @internal
+# @see     template forbid unmask usb
+#@end
+__template_forbid_unmask2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid unmask: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_unmask3
+# @internal arity-3 sibling of 'template forbid unmask' (an unknown kind with an argument): the same error line
+#@end
+__template_forbid_unmask3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid unmask: the kind comes first, with its arguments (usb <template> | net <template> <cidr> | switch <template> <name>), not '$1'")"
+}
+
+#@help __template_forbid_argument_valid1
+# @command template forbid argument valid <argument>
+# @summary The argument of a forbid entry (the CIDR of net, the name of switch) is a plain word: a comment line, else an error line
+# @group   template
+# @internal
+# @see     template forbid add net
+#@end
+__template_forbid_argument_valid1() {
 	local ok=yes
-	case "$1" in net|switch) ;; *) ok=no ;; esac
-	case "$2" in ""|*[!A-Za-z0-9_.:/-]*) ok=no ;; esac
+	case "$1" in ""|*[!A-Za-z0-9_.:/-]*) ok=no ;; esac
 	if test "$ok" = yes; then
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'forbid $1 $2 valid'"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'forbid argument $1 valid'"
 	else
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid: invalid $1 $2 (net <cidr> | switch <name>)")"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template forbid: invalid argument $1 (a CIDR or a name: letters, digits and _ . : / -)")"
 	fi
-}
-
-#@help ___template_forbid_drop2
-# @internal arity-2 sibling of 'template forbid drop' (a kind without argument): the template exists, the entry is listed there; then 'template line remove'
-#@end
-___template_forbid_drop2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") forbid $(sq "$2")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") forbid $(sq "$2")"
-}
-
-#@help ___template_forbid_drop3
-# @command template forbid drop <template> <kind> [<argument>]
-# @summary Remove the entry from the template's own list: the template exists, the entry is listed there; then 'template line remove'
-# @group   template
-# @see     template forbid add
-#@end
-___template_forbid_drop3() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") forbid $(sq "$2 $3")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") forbid $(sq "$2 $3")"
-}
-
-#@help ___template_forbid_mask2
-# @internal arity-2 sibling of 'template forbid mask' (a kind without argument): the template exists, the kind is valid; then 'template line mask'
-#@end
-___template_forbid_mask2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid valid $(sq "$2")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") forbid $(sq "$2")"
-}
-
-#@help ___template_forbid_mask3
-# @command template forbid mask <template> <kind> [<argument>]
-# @summary Hide an inherited entry in this template and below: the template exists, kind and argument are valid; then 'template line mask'
-# @group   template
-# @see     template forbid drop
-#@end
-___template_forbid_mask3() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid valid $(sq "$2") $(sq "$3")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") forbid $(sq "$2 $3")"
 }
 
 #@help ___template_forbid_show1
@@ -1619,9 +1870,63 @@ ___template_data_show1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template chain table $(sq "$1") data"
 }
 
+#@help ___template_share_add4
+# @command template share add <template> <name> <source> <path>
+# @summary Add a read-only share of the host to the template's own list: the directory <source> of the host (absolute, one dataset -- a 9p share does not cross into another), handed to the guest as a virtio-9p device of its own under the share name <name> and mounted read-only on <path> under the home of its view. The template exists, name, source and path are valid; then 'template line append'. 'guest start' carries the lines into the guest's configuration and fstab
+# @group   template
+# @example vm-bake template share add freebsd-dev hostlog /var/log .host/var/log
+# @see     template share drop
+# @see     template share show
+# @see     guest share write
+#@end
+___template_share_add4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template share name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template share source valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template home valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") share $(sq "$2 $3 $4")"
+}
+
+#@help ___template_share_drop4
+# @command template share drop <template> <name> <source> <path>
+# @summary Remove the share from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+# @group   template
+# @see     template share add
+#@end
+___template_share_drop4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") share $(sq "$2 $3 $4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") share $(sq "$2 $3 $4")"
+}
+
+#@help ___template_share_mask4
+# @command template share mask <template> <name> <source> <path>
+# @summary Hide an inherited share in this template and below: the template exists, the entry is valid; then 'template line mask'
+# @group   template
+# @see     template share drop
+#@end
+___template_share_mask4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template share name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template share source valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template home valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") share $(sq "$2 $3 $4")"
+}
+
+#@help ___template_share_show1
+# @command template share show <template>
+# @summary The shares resolved over the chain, each with its origin: the template exists; then 'template chain table'
+# @group   template
+# @see     template show
+#@end
+___template_share_show1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template chain table $(sq "$1") share"
+}
+
 #@help ___template_session_add2
 # @command template session add <template> <protocol>
-# @summary Add a session protocol the guest offers (rdp, ssh, x) to the template's own list: the template exists, the protocol is valid; then 'template line append'
+# @summary Add a session protocol the guest offers (console, rdp, ssh, x) to the template's own list: the template exists, the protocol is valid; then 'template line append'
 # @group   template
 # @example vm-bake template session add freebsd-dev ssh
 # @see     template session drop
@@ -1635,15 +1940,15 @@ ___template_session_add2() {
 
 #@help __template_protocol_valid1
 # @command template protocol valid <protocol>
-# @summary The protocol is rdp, ssh or x: a comment line, else an error line
+# @summary The protocol is console, rdp, ssh or x: a comment line, else an error line
 # @group   template
 # @internal
 # @see     template session add
 #@end
 __template_protocol_valid1() {
 	case "$1" in
-		rdp|ssh|x) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'protocol $1 valid'" ;;
-		*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template session: unknown protocol $1 (rdp | ssh | x)")" ;;
+		console|rdp|ssh|x) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'protocol $1 valid'" ;;
+		*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template session: unknown protocol $1 (console | rdp | ssh | x)")" ;;
 	esac
 }
 
@@ -1855,29 +2160,6 @@ ___template_service_unmask3() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") service $(sq "$2 $3")"
 }
 
-#@help ___template_forbid_unmask2
-# @internal arity-2 sibling of 'template forbid unmask' (a kind without argument): the template exists, the kind is valid, the line is masked here; then 'template line unmask'
-#@end
-___template_forbid_unmask2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid valid $(sq "$2")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") forbid $(sq "$2")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") forbid $(sq "$2")"
-}
-
-#@help ___template_forbid_unmask3
-# @command template forbid unmask <template> <kind> [<argument>]
-# @summary Take a mask back: the template exists, kind and argument are valid, the line is masked here; then 'template line unmask'
-# @group   template
-# @see     template forbid mask
-#@end
-___template_forbid_unmask3() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template forbid valid $(sq "$2") $(sq "$3")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") forbid $(sq "$2 $3")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") forbid $(sq "$2 $3")"
-}
-
 #@help ___template_data_unmask4
 # @command template data unmask <template> <name> <size> <class>
 # @summary Take a mask back: the template exists, the entry is valid, the line is masked here; then 'template line unmask'
@@ -1891,6 +2173,21 @@ ___template_data_unmask4() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template word valid $(sq "$4")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") data $(sq "$2 $3 $4")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") data $(sq "$2 $3 $4")"
+}
+
+#@help ___template_share_unmask4
+# @command template share unmask <template> <name> <source> <path>
+# @summary Take a mask back: the template exists, the entry is valid, the line is masked here; then 'template line unmask'
+# @group   template
+# @see     template share mask
+#@end
+___template_share_unmask4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template share name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template share source valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template home valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") share $(sq "$2 $3 $4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") share $(sq "$2 $3 $4")"
 }
 
 #@help ___template_session_unmask2
@@ -2072,6 +2369,41 @@ __template_data_name_valid1() {
 	fi
 }
 
+#@help __template_share_name_valid1
+# @command template share name valid <name>
+# @summary The share's name is the tag of its virtio-9p device and the device of its fstab line in the guest: a letter, then letters, digits, underscores and hyphens, at most 32 characters, and not one of the shares vm-bake hands out itself (home, the view; distfiles, the builder's cache): a comment line, else an error line
+# @group   template
+# @internal
+# @see     template share add
+#@end
+__template_share_name_valid1() {
+	local ok=yes
+	case "$1" in ""|[!A-Za-z]*|*[!A-Za-z0-9_-]*|?????????????????????????????????*|home|distfiles) ok=no ;; esac
+	if test "$ok" = yes; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'share name $1 valid'"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template share: invalid share name $1 (a letter, then [A-Za-z0-9_-], at most 32 -- the tag of the 9p device; home and distfiles are vm-bake's own)")"
+	fi
+}
+
+#@help __template_share_source_valid1
+# @command template share source valid <source>
+# @summary The source is an absolute path of the host, plain ([A-Za-z0-9_.+/-]), without .. and not ending in a slash -- so never the root itself: a comment line, else an error line. That it is a directory is checked where the guest starts ('guest check shares'), not here
+# @group   template
+# @internal
+# @see     template share add
+# @see     guest check shares
+#@end
+__template_share_source_valid1() {
+	local ok=yes
+	case "$1" in ""|[!/]*|*/|*/..|*/../*|*[!A-Za-z0-9_.+/-]*) ok=no ;; esac
+	if test "$ok" = yes; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "share source $1 valid")"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template share: invalid source $1 (an absolute path of the host, plain, no .., not the root)")"
+	fi
+}
+
 #@help __template_size_valid1
 # @command template size valid <size>
 # @summary The size is a number with an optional unit K, M, G or T (as vm-bhyve and zfs read it): a comment line, else an error line
@@ -2159,7 +2491,7 @@ empty
 
 #@help ___template_dump_record1
 # @command template dump record <template>
-# @summary The replay lines of one template, a batch pinned to cat so it is shown rather than run: 'template add' with its parent, the scalars, every own list entry and mask
+# @summary The replay lines of one template, a batch pinned to cat so it is shown rather than run: 'template add' with its parent, the scalars, every own list entry and mask -- a dowry rule of the home list in its own words ('template home copy idem|overwrite', 'template home mask idem|overwrite')
 # @group   template
 # @internal
 # @see     template dump
@@ -2172,7 +2504,7 @@ ___template_dump_record1() {
 		IFS= read -r v < "$d/base"
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template base ${v%% *} '$1' $(printf '%s\n' "${v#* }" | sed "s/[^ ]*/'&'/g")"
 	fi
-	for f in bake firmware; do
+	for f in bake firmware mux; do
 		test -f "$d/$f" || continue
 		IFS= read -r v < "$d/$f"
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template $f $v '$1'"
@@ -2182,27 +2514,27 @@ ___template_dump_record1() {
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template resource '$1' $(printf '%s\n' "$v" | sed "s/[^ ]*/'&'/g")"
 	fi
 	for f in $TEMPLATE_FAMILIES; do
-		test -f "$d/$f" && while IFS= read -r l; do
-			test -n "$l" || continue
-			case "$f" in
-			rc|env) a="$(sq "${l%%=*}") $(sq "${l#*=}")" ;;
-			tag) a="$(sq "${l%% *}") $(sq "${l#* }")" ;;
-			daemon) rest=${l#* }; a="$(sq "${l%% *}") $(sq "${rest%% *}") $(sq "${rest#* }")" ;;
-			*) a=$(printf '%s\n' "$l" | sed "s/[^ ]*/'&'/g") ;;
-			esac
-			printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template $f add '$1' $a"
-		done < "$d/$f"
 		test -f "$d/$f.mask" && while IFS= read -r l; do
 			test -n "$l" || continue
 			case "$f" in
 			rc|env) a="$(sq "${l%%=*}") $(sq "${l#*=}")" ;;
 			tag) a="$(sq "${l%% *}") $(sq "${l#* }")" ;;
-			daemon) rest=${l#* }; a="$(sq "${l%% *}") $(sq "${rest%% *}") $(sq "${rest#* }")" ;;
+			daemon|log|app) rest=${l#* }; a="$(sq "${l%% *}") $(sq "${rest%% *}")"; case "$rest" in *" "*) a="$a $(sq "${rest#* }")" ;; esac ;;
 			*) a=$(printf '%s\n' "$l" | sed "s/[^ ]*/'&'/g") ;;
 			esac
 			printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template $f mask '$1' $a"
 		done < "$d/$f.mask"
-	done
+		test -f "$d/$f" && while IFS= read -r l; do
+			test -n "$l" || continue
+			case "$f" in
+			rc|env) a="$(sq "${l%%=*}") $(sq "${l#*=}")" ;;
+			tag) a="$(sq "${l%% *}") $(sq "${l#* }")" ;;
+			daemon|log|app) rest=${l#* }; a="$(sq "${l%% *}") $(sq "${rest%% *}")"; case "$rest" in *" "*) a="$a $(sq "${rest#* }")" ;; esac ;;
+			*) a=$(printf '%s\n' "$l" | sed "s/[^ ]*/'&'/g") ;;
+			esac
+			printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template $f add '$1' $a"
+		done < "$d/$f"
+	done | sed -E -e "s/ home add ('[^']*') 'copy' '(idem|overwrite)' / home copy \\2 \\1 /" -e "s/ home mask ('[^']*') 'copy' '(idem|overwrite)' / home mask \\2 \\1 /" -e "s/ forbid (add|mask) ('[^']*') '(usb|net|switch)'/ forbid \\1 \\3 \\2/" -e "s/ app (add|mask) ('[^']*' '[^']*' '[^']*') '/ app \\1 program \\2 '/"
 	return 0
 }
 
@@ -2442,10 +2774,11 @@ __template_daemon_valid1() {
 
 #@help __template_program_valid1
 # @command template program valid <program>
-# @summary The program line of a daemon is plain: words of [A-Za-z0-9._/:=,@+%-] separated by single blanks, the first a program name and no option, nothing the shell would read (no quotes, no $, backquote, backslash, ;, &, |, <, >, *, ?, parentheses, no tab) -- the bake writes it verbatim into an rc.d script's command_args and daemon_flags, an OpenRC script's command_args and a unit's ExecStart: a comment line, else an error line
+# @summary The program line of a daemon or of a log source is plain: words of [A-Za-z0-9._/:=,@+%-] separated by single blanks, the first a program name and no option, nothing the shell would read (no quotes, no $, backquote, backslash, ;, &, |, <, >, *, ?, parentheses, no tab) -- the bake writes it verbatim into an rc.d script's command_args and daemon_flags, an OpenRC script's command_args and a unit's ExecStart: a comment line, else an error line
 # @group   template
 # @internal
 # @see     template daemon add
+# @see     template log add
 #@end
 __template_program_valid1() {
 	local ok=yes
@@ -2455,6 +2788,107 @@ __template_program_valid1() {
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template daemon: invalid program line (words of [A-Za-z0-9._/:=,@+%-] with single blanks, the first no option, nothing the shell would read): $1")"
 	fi
+}
+
+#@help ___template_log_add4
+# @command template log add <template> <kind> <name> <value>
+# @summary Add a log source of the guest to the template's own list, under a name 'guest log show' filters by: 'include <name> <path>' is a file the guest writes (absolute, or relative to the home of the user who reads it over ssh), of which the last VM_BAKE_LOG_LINES lines are shown; 'source <name> <command>' is a plain command run in the guest whose output is shown -- for what is no file (a journal, the event log of Windows) or a snapshot that explains a log (sockstat): the template exists, the name is a word, the value is valid for its kind; then 'template line append'. Without any line a FreeBSD guest already shows /var/log/messages, /var/log/console.log, dmesg, /var/log/crash.log, /var/log/<name>.log of every daemon line and the host's vm-bhyve.log
+# @group   template
+# @example vm-bake template log add proton-bridge include bridge-own .config/protonmail/bridge-v3/logs/bridge.log
+# @example vm-bake template log add proton-bridge source ports 'sockstat -4l'
+# @see     template log drop
+# @see     template log mask
+# @see     template log show
+# @see     guest log show
+# @see     template daemon add
+#@end
+___template_log_add4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template word valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template log $(sq "$2") valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") log $(sq "$2 $3 $4")"
+}
+
+#@help ___template_log_drop4
+# @command template log drop <template> <kind> <name> <value>
+# @summary Remove the log line from the template's own list: the template exists, the line is listed there (template log show prints it to copy); then 'template line remove'
+# @group   template
+# @example vm-bake template log drop proton-bridge source ports 'sockstat -4l'
+# @see     template log add
+#@end
+___template_log_drop4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line listed $(sq "$1") log $(sq "$2 $3 $4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") log $(sq "$2 $3 $4")"
+}
+
+#@help ___template_log_mask4
+# @command template log mask <template> <kind> <name> <value>
+# @summary Hide an inherited log line in this template and below: the template exists, name and value are valid for the kind; then 'template line mask'
+# @group   template
+# @example vm-bake template log mask thunderbird include messages /var/log/messages
+# @see     template log unmask
+#@end
+___template_log_mask4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template word valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template log $(sq "$2") valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") log $(sq "$2 $3 $4")"
+}
+
+#@help ___template_log_unmask4
+# @command template log unmask <template> <kind> <name> <value>
+# @summary Take the mask off an inherited log line: the template exists, the mask is listed; then 'template line unmask'
+# @group   template
+# @example vm-bake template log unmask thunderbird include messages /var/log/messages
+# @see     template log mask
+#@end
+___template_log_unmask4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line masked $(sq "$1") log $(sq "$2 $3 $4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") log $(sq "$2 $3 $4")"
+}
+
+#@help ___template_log_show1
+# @command template log show <template>
+# @summary The log lines resolved over the chain, each with its origin: the template exists; then 'template chain table'. The lines a FreeBSD guest shows without any (messages, console, dmesg, crash, the daemons' logs, vm-bhyve.log) are not listed here, 'guest log list' names them
+# @group   template
+# @example vm-bake template log show proton-bridge
+# @see     template log add
+# @see     guest log list
+#@end
+___template_log_show1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template chain table $(sq "$1") log"
+}
+
+#@help __template_log_include_valid1
+# @command template log include valid <path>
+# @summary The path of an included log is plain: absolute, or relative to the home of the user who reads it over ssh (no leading -), without .., quotes or blanks: a comment line, else an error line
+# @group   template
+# @internal
+# @see     template log add
+#@end
+__template_log_include_valid1() {
+	local ok=yes
+	case "$1" in ""|-*|*..*|*"'"*|*'"'*|*[[:space:]]*) ok=no ;; esac
+	if test "$ok" = yes; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'log include $1 valid'"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template log include: invalid path (absolute or relative to the home, no leading -, no .., no quotes or blanks): $1")"
+	fi
+}
+
+#@help __template_log_source_valid1
+# @command template log source valid <command>
+# @summary The command of a log source is a plain program line, as a daemon's: 'template program valid'
+# @group   template
+# @internal
+# @see     template log add
+# @see     template program valid
+#@end
+__template_log_source_valid1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template program valid $(sq "$1")"
 }
 
 #@help __template_mode_valid1
@@ -2471,5 +2905,244 @@ __template_mode_valid1() {
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'mode $1 valid'"
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template file: invalid mode $1 (three or four octal digits, e.g. 0644)")"
+	fi
+}
+
+#@help ___template_app_add3
+# @command template app add <template> <name> <protocol>
+# @summary Add an application the guest offers to the host to the template's own list, one without a program of its own: a name the user calls it by (a file name: letters, digits and ._@:+-) and the session protocol that opens it -- console and rdp as they are, ssh and xterm as a shell in the guest (x needs a program: 'template app add program'). The template exists, the name is valid and free over the chain (a child that wants a name differently masks the inherited line first), the protocol is one without a program; then 'template line append' with the line '<name> <protocol>'
+# @group   template
+# @example vm-bake template app add freebsd console console
+# @example vm-bake template app add freebsd-dev sh ssh
+# @see     template app drop
+# @see     template app mask
+# @see     template app show
+# @see     template session add
+# @see     guest app list
+# @see     session create app
+# @see     template app add program
+#@end
+___template_app_add3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app shell valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app free $(sq "$1") $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") app $(sq "$2 $3")"
+}
+
+#@help ___template_app_add_program4
+# @command template app add program <template> <name> <protocol> <program>
+# @summary Add an application with a program that runs in the guest to the template's own list: the name, the session protocol that opens it (ssh, xterm, x) and the program line. The template exists, the name is valid and free over the chain, the protocol takes a program, the program is a plain program line ('template program valid'); then 'template line append' with the line '<name> <protocol> <program>'
+# @group   template
+# @example vm-bake template app add program freebsd-dev claude xterm claude
+# @example vm-bake template app add program thunderbird thunderbird x thunderbird
+# @see     template app add
+# @see     template app mask
+# @see     session create app
+#@end
+___template_app_add_program4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app program valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template program valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app free $(sq "$1") $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line append $(sq "$1") app $(sq "$2 $3 $4")"
+}
+
+#@help ___template_app_drop2
+# @command template app drop <template> <name>
+# @summary Remove the application of that name from the template's own list: the template exists, the name is valid; then 'template app drop line', which finds the own line of that name -- a name is taken once over the chain, so it says which line is meant
+# @group   template
+# @example vm-bake template app drop freebsd-dev claude
+# @see     template app add
+# @see     template app mask
+#@end
+___template_app_drop2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app drop line $(sq "$1") $(sq "$2")"
+}
+
+#@help __template_app_drop_line2
+# @command template app drop line <template> <name>
+# @summary The template's own line of that name, read at generation time: rewrite to 'template line remove <template> app <line>'; an error line when the template's own list holds no application of that name (an inherited one is masked, not dropped)
+# @group   template
+# @internal
+# @see     template app drop
+#@end
+__template_app_drop_line2() {
+	local line=""
+	line=$(awk -v k="$2" '$1 == k { print; exit }' "$VM_BAKE_BASE/template/$1/app" 2>/dev/null)
+	if test -n "$line"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line remove $(sq "$1") app $(sq "$line")"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: $1 has no own application '$2' (template app show $1; an inherited one: template app mask $1 $2)")"
+	fi
+}
+
+#@help __template_app_mask2
+# @internal arity-2 sibling of 'template app mask' (template app mask <template> <name>): the line of that name the template's ancestors hand down (the chain above it, their masks applied, read at generation time) names protocol and program; rewrite to 'template app mask <template> <name> <protocol>', or with a program to 'template app mask program <template> <name> <protocol> <program>'; an error line when the template inherits no application of that name
+#@end
+__template_app_mask2() {
+	local cur="" chain="" p="" n=0 line="" proto="" prog=""
+	IFS= read -r cur 2>/dev/null < "$VM_BAKE_BASE/template/$1/parent" || cur=empty
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	line=$(awk -v base="$VM_BAKE_BASE" -v family=app -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk -v k="$2" '$1 == k { l = $0 } END { print l }')
+	proto=${line#* }; proto=${proto%% *}
+	case "$line" in *" "*" "*) prog=${line#* }; prog=${prog#* } ;; esac
+	if test -n "$prog"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app mask program $(sq "$1") $(sq "$2") $(sq "$proto") $(sq "$prog")"
+	elif test -n "$line"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app mask $(sq "$1") $(sq "$2") $(sq "$proto")"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: $1 inherits no application '$2' (template app show $1; an own one: template app drop $1 $2)")"
+	fi
+}
+
+#@help ___template_app_mask3
+# @command template app mask <template> <name> [<protocol>]
+# @summary Hide the inherited application of that name in this template and below; a guest of this template no longer offers it, and the template may then add the name anew with another line. With the name alone the line the chain hands down is looked up and names the rest. With the protocol the exact line of an application without a program, as a dump replays it (a mask may outlive the line it hides): the template exists, name and protocol are valid; then 'template line mask'
+# @group   template
+# @example vm-bake template app mask thunderbird claude
+# @see     template app mask program
+# @see     template app unmask
+# @see     template app drop
+#@end
+___template_app_mask3() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app shell valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") app $(sq "$2 $3")"
+}
+
+#@help ___template_app_mask_program4
+# @command template app mask program <template> <name> <protocol> <program>
+# @summary Hide the inherited application with that program line, the exact line as 'template app mask <template> <name>' finds it and a dump replays it: the template exists, name, protocol and program are valid; then 'template line mask'
+# @group   template
+# @internal
+# @see     template app mask
+#@end
+___template_app_mask_program4() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app program valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template program valid $(sq "$4")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line mask $(sq "$1") app $(sq "$2 $3 $4")"
+}
+
+#@help ___template_app_unmask2
+# @command template app unmask <template> <name>
+# @summary Take the mask off the application of that name: the template exists, the name is valid; then 'template app unmask line', which finds the mask of that name here
+# @group   template
+# @example vm-bake template app unmask thunderbird claude
+# @see     template app mask
+#@end
+___template_app_unmask2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app name valid $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template app unmask line $(sq "$1") $(sq "$2")"
+}
+
+#@help __template_app_unmask_line2
+# @command template app unmask line <template> <name>
+# @summary The template's own mask of that name, read at generation time: rewrite to 'template line unmask <template> app <line>'; an error line when the template masks no application of that name
+# @group   template
+# @internal
+# @see     template app unmask
+#@end
+__template_app_unmask_line2() {
+	local line=""
+	line=$(awk -v k="$2" '$1 == k { print; exit }' "$VM_BAKE_BASE/template/$1/app.mask" 2>/dev/null)
+	if test -n "$line"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template line unmask $(sq "$1") app $(sq "$line")"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: $1 masks no application '$2' (template dump record $1 names the masks)")"
+	fi
+}
+
+#@help ___template_app_show1
+# @command template app show <template>
+# @summary The applications resolved over the chain, each with its origin: the template exists; then 'template chain table'
+# @group   template
+# @example vm-bake template app show thunderbird
+# @see     template app add
+# @see     guest app list
+#@end
+___template_app_show1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template check template $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template chain table $(sq "$1") app"
+}
+
+#@help __template_app_name_valid1
+# @command template app name valid <name>
+# @summary The name of an application is a file name the user keeps its script under: a letter or digit, then letters, digits and ._@:+- (no slash, no blank): a comment line, else an error line
+# @group   template
+# @internal
+# @see     template app add
+#@end
+__template_app_name_valid1() {
+	local ok=yes
+	case "$1" in ""|[!A-Za-z0-9]*|*[!A-Za-z0-9._@:+-]*) ok=no ;; esac
+	if test "$ok" = yes; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'app name $1 valid'"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: invalid name $1 (a letter or digit, then letters, digits and ._@:+-)")"
+	fi
+}
+
+#@help __template_app_shell_valid1
+# @command template app shell valid <protocol>
+# @summary The protocol of an application without a program is console, rdp, ssh or xterm (a console, a desktop, a shell in the guest); x needs a program: a comment line, else an error line
+# @group   template
+# @internal
+# @see     template app add
+#@end
+__template_app_shell_valid1() {
+	case "$1" in
+		console|rdp|ssh|xterm) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'app protocol $1 valid'" ;;
+		x) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: the protocol x needs a program (template app add program <template> <name> x <program>)")" ;;
+		*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: unknown protocol $1 (console | rdp | ssh | xterm | x)")" ;;
+	esac
+}
+
+#@help __template_app_program_valid1
+# @command template app program valid <protocol>
+# @summary The protocol of an application with a program is ssh, xterm or x; console and rdp take none: a comment line, else an error line
+# @group   template
+# @internal
+# @see     template app add
+#@end
+__template_app_program_valid1() {
+	case "$1" in
+		ssh|xterm|x) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'app protocol $1 with a program valid'" ;;
+		console|rdp) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: the protocol $1 takes no program")" ;;
+		*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: unknown protocol $1 (console | rdp | ssh | xterm | x)")" ;;
+	esac
+}
+
+#@help __template_app_free2
+# @command template app free <template> <name>
+# @summary No application of that name is visible in the template (its own lines and what the chain hands down, read at generation time): a comment line, else an error line naming the line that holds the name -- drop it, or mask it when it is inherited
+# @group   template
+# @internal
+# @see     template app add
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+__template_app_free2() {
+	local cur="$1" chain="" p="" n=0 hit=""
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	hit=$(awk -v base="$VM_BAKE_BASE" -v family=app -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk -v k="$2" '$1 == k { print; exit }')
+	if test -z "$hit"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "template $1: app name $2 free")"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "template app: $1 already offers '$2' ($hit) -- template app drop $1 $2, or template app mask $1 $2 for an inherited line, then add")"
 	fi
 }

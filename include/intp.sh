@@ -54,7 +54,7 @@ __unsetintp1() {
 
 #@help __help_intp1
 # @command help intp <function> [<location>]
-# @summary Show the documentation of a function's interpreter pin: rewrite to 'help env VM_BAKE_INTERPRETER_<function>'
+# @summary Show the documentation of a function's interpreter pin, from the layer that holds it (read at generation time; a function without a pin shows as 'no value in location'): rewrite to 'help intp <function> <location>', which is 'help env VM_BAKE_INTERPRETER_<function> <location>'
 # @group   configuration
 # @param   location  the layer to inspect: local | default | template
 # @example vm-bake help intp image_pkg_base
@@ -62,7 +62,7 @@ __unsetintp1() {
 # @env     VM_BAKE_INTERPRETER_  the per-function pin prefix
 #@end
 __help_intp1() {
-        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" help env VM_BAKE_INTERPRETER_$1"
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" help intp '$1' '$(env_resolve_file "VM_BAKE_INTERPRETER_$1" 2>/dev/null | sed -n 1p)'"
 }
 
 #@help __help_intp2

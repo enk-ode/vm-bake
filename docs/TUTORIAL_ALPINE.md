@@ -10,7 +10,7 @@ script of the first boot from the disk, which adds the packages, makes
 the users, locks root and reports on the console. Nothing is typed; the
 host reads the console and seals the disk.
 
-This is the newest of the four ways. Its first bake on real hardware is
+This is the fourth of the five ways. Its first bake on real hardware is
 the test of two assumptions: that the live ISO speaks on the serial
 console under UEFI, and that `setup-disk` carries `/etc/local.d` onto
 the disk the way `lbu package` does.
@@ -64,7 +64,7 @@ under `cat`:
 
 - `etc/vm-bake/answerfile`: the answers of `setup-alpine -f` -- hostname
   of the bake, eth0 static on `VM_BAKE_FIRSTBOOT_ADDRESS`, gateway and
-  nameserver `VM_BAKE_GUEST_GATEWAY`, the host's timezone, no user (the
+  nameserver the gateway of the template's switch (its record), the host's timezone, no user (the
   first boot makes them with their host uids), openssh, chrony, the whole
   disk `vda` in the `sys` mode.
 - `etc/local.d/vm-bake-install.start`: run by the live system's local
@@ -106,7 +106,7 @@ the disk (vm-bhyve would boot the live ISO again otherwise), the first
 boot's report line. `image close iso` takes the digest, `image seal` the
 snapshot. A wait that runs out prints the last screen, powers the guest
 off and ends the bake; the watcher's trace under
-`~/.vm-bake/db/.log/<date>/` holds what the guest printed.
+`~/.vm-bake/db/.log/vm-bake/host/<date>/` holds what the guest printed.
 
 The root acts are pinned to `sudo sh` as in the OpenBSD way; one sudo
 over the whole batch pins `image_install_apkovl` the way `vm-bake help
@@ -126,8 +126,8 @@ address holds.
 
     vm-bake guest make img:alpine-dev:v1 dacia 172.16.100.104/24
     vm-bake guest start dacia
-    ssh -p 2222 brj@dacia.local
-    ssh -p 2222 brj@dacia.local cat /etc/vm-bake/packages
+    ssh -i <key> -p 2222 brj@dacia.local   # <key>: the private half of VM_BAKE_HOST_KEY
+    ssh -i <key> -p 2222 brj@dacia.local cat /etc/vm-bake/packages
 
 A template that says `service files view` gets the 9p modules and the
 fstab lines of the view at the first boot; see `TUTORIAL_VIEW.md`.

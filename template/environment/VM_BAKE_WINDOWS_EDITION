@@ -1,0 +1,2 @@
+Windows 11 Pro
+# @summary Name of the image inside install.wim that a Windows bake installs (image unattend answer write: /IMAGE/NAME): Windows 11 Pro, Windows 11 Enterprise, Windows 10 Pro -- what the medium carries, dism /Get-WimInfo lists them.

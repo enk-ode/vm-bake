@@ -9,6 +9,9 @@
 #                   (mandoc) -- the GitHub Pages site is served from /docs
 #   make install    the wrapper ${BINDIR}/vm-bake execs this checkout, the
 #                   manual page into ${MANDIR}
+#   make package    pkg/vm-bake-<version>.pkg: the tool under
+#                   /usr/local/lib/vm-bake, owned by root and read-only, the
+#                   wrapper /usr/local/bin/vm-bake -- 'pkg add' installs it
 
 SCRIPT=		vm-bake.sh
 TESTS=		vm-bake-architecture-test.sh vm-bake-unit-test.sh
@@ -16,7 +19,7 @@ INCLUDE_DIR=	include
 INCLUDES!=	echo ${INCLUDE_DIR}/*.sh
 MODULE_SRCS!=	echo ${INCLUDE_DIR}/*.sh | tr ' ' '\n' | grep -v engine.sh | tr '\n' ' '
 
-.PHONY: metadata check test archtest unittest manpage install uninstall
+.PHONY: metadata check test archtest unittest manpage install uninstall stage package package-clean
 
 # Terminals: exactly ONE leading underscore. Modules: every anchor (_, __,
 # ___) mapped to its basename. The lists replace the maintained lines in
@@ -116,3 +119,52 @@ manpage:
 	@mandoc -T html -O style=man.css docs/vm-bake.8 > docs/vm-bake.html
 	@cp docs/vm-bake.html docs/index.html
 	@echo "manpage: docs/vm-bake.8.md docs/vm-bake.8 docs/vm-bake.html docs/index.html"
+
+# --- stage and package ----------------------------------------------------
+# 'stage' lays this checkout out as the package has it: vm-bake.sh, include/
+# and template/ under ${PKGLIBDIR}, the wrapper in bin/, the manual page,
+# the bash completion, the docs, and VERSION (the commit) -- NOT the
+# development install above (which execs this checkout). 'package' writes
+# the +MANIFEST from the name and the commit count (0.0.<count> until a tag
+# names a release) and the plist from the staged tree, then 'pkg create'
+# into ${PKGDIR}. Installed, nothing of the tool lies where the user who
+# runs it can write: root installs with 'pkg add', and a new version is a
+# new package.
+PKGNAME=	vm-bake
+PKGVERSION!=	printf '0.0.%s' "$$(git rev-list --count HEAD 2>/dev/null || echo 0)"
+PKGDIR?=	${.CURDIR}/pkg
+PKGSTAGE?=	${.CURDIR}/pkgstage
+PKGPREFIX?=	/usr/local
+PKGLIBDIR=	${PKGPREFIX}/lib/vm-bake
+PKGABI!=	pkg config ABI 2>/dev/null || echo unknown
+PKGCOMMIT!=	git rev-parse --short HEAD 2>/dev/null || cat VERSION 2>/dev/null || echo unknown
+
+stage:
+	@mkdir -p ${PKGSTAGE}${PKGPREFIX}/bin ${PKGSTAGE}${PKGLIBDIR}/include \
+	    ${PKGSTAGE}${PKGPREFIX}/share/man/man8 ${PKGSTAGE}${PKGPREFIX}/share/bash-completion/completions \
+	    ${PKGSTAGE}${PKGPREFIX}/share/doc/${PKGNAME}
+	@install -m 0555 vm-bake.sh ${PKGSTAGE}${PKGLIBDIR}/
+	@printf '%s\n' '${PKGCOMMIT}' > ${PKGSTAGE}${PKGLIBDIR}/VERSION && chmod 0444 ${PKGSTAGE}${PKGLIBDIR}/VERSION
+	@install -m 0444 include/*.sh ${PKGSTAGE}${PKGLIBDIR}/include/
+	@cp -R template ${PKGSTAGE}${PKGLIBDIR}/
+	@find ${PKGSTAGE}${PKGLIBDIR}/template -type f -exec chmod 0444 {} \; -o -type d -exec chmod 0755 {} \;
+	@install -m 0444 docs/vm-bake.8 ${PKGSTAGE}${PKGPREFIX}/share/man/man8/
+	@install -m 0444 completion/vm-bake.bash ${PKGSTAGE}${PKGPREFIX}/share/bash-completion/completions/vm-bake
+	@install -m 0444 README.md LICENSE docs/TUTORIAL_*.md docs/WALKTHROUGH.md ${PKGSTAGE}${PKGPREFIX}/share/doc/${PKGNAME}/
+	@printf '#!/bin/sh\n# vm-bake -- the %s package: the tool under %s\nexec /bin/sh %s/vm-bake.sh "$$@"\n' \
+	    '${PKGNAME}' '${PKGLIBDIR}' '${PKGLIBDIR}' > ${PKGSTAGE}${PKGPREFIX}/bin/vm-bake
+	@chmod 0555 ${PKGSTAGE}${PKGPREFIX}/bin/vm-bake
+
+package: package-clean stage
+	@mkdir -p ${PKGDIR}
+	@printf 'name: "%s"\nversion: "%s"\norigin: "sysutils/%s"\ncomment: "templates, images and guests for bhyve, every one built from records"\n' \
+	    '${PKGNAME}' '${PKGVERSION}' '${PKGNAME}' > ${PKGSTAGE}/+MANIFEST
+	@printf 'desc: "vm-bake bakes images from templates and runs bhyve guests from them; every command generates the shell lines it runs. BSD-2-Clause."\n' >> ${PKGSTAGE}/+MANIFEST
+	@printf 'maintainer: "dr.johannes.bruegmann@gmail.com"\nwww: "https://github.com/enk-ode/vm-bake"\nprefix: "%s"\narch: "%s"\nlicenselogic: "single"\nlicenses: ["BSD2CLAUSE"]\n' \
+	    '${PKGPREFIX}' '${PKGABI}' >> ${PKGSTAGE}/+MANIFEST
+	@(cd ${PKGSTAGE}${PKGPREFIX} && find . \( -type f -o -type l \) | sed 's|^\./||' | sort) > ${PKGSTAGE}/plist
+	@pkg create -r ${PKGSTAGE} -M ${PKGSTAGE}/+MANIFEST -p ${PKGSTAGE}/plist -o ${PKGDIR}
+	@echo "package: ${PKGDIR}/${PKGNAME}-${PKGVERSION}.pkg ($$(wc -l < ${PKGSTAGE}/plist | tr -d ' ') files)"
+
+package-clean:
+	@test ! -d ${PKGSTAGE} || chmod -R u+w ${PKGSTAGE}; rm -rf ${PKGSTAGE}

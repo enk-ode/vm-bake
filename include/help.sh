@@ -54,8 +54,28 @@
 #   vm-bake unsetintp image_disk_create           (the profile's pin again)
 #   A batch pinned to cat prints its lines and runs none of them, setenv
 #   and unsetenv included. Every call leaves its trace under
-#   <db>/.log/<date>/ with the resolved interpreter, the text handed to it
-#   and its answer -- read that before running anything again.
+#   <db>/.log/vm-bake/host/<date>/ with the resolved interpreter, the text handed to it
+#   and its answer -- read that before running anything again. The pin
+#   sh is the owner's shell (the topic Owner below).
+#@end
+
+#@help
+# @topic Owner
+# @group setup
+#   vm-bake acts for an owner: the user whose home carries the views and
+#   the clones, whose login the sessions use in the guests, and who runs
+#   every act pinned to sh (the records, git, ssh, the zfs lines that
+#   zfs allow delegates). VM_BAKE_OWNER names that user; unset, it is the
+#   owner of the database VM_BAKE_BASE (~/.vm-bake/db unless set). Both
+#   are variables of the process, never values of .env, and the engine
+#   hands them down to every line. Running vm-bake yourself, you are the
+#   owner and sh is sh. Run by another user for the owner -- root for the
+#   bake over night, whom sudo never asks -- the pin sh resolves to
+#   'sudo -u <owner> sh', the pins sudo sh stay, and what the engine
+#   makes itself (.tmp, the traces) is given to the owner:
+#   sudo sh -c 'VM_BAKE_BASE=/home/brj/.vm-bake/db /home/brj/bin/vm-bake image list'
+#   The trace names the pin as resolved (Interpreter resolved: sudo -u
+#   brj sh); getintp shows the pin as stored.
 #@end
 
 # --- Completion sources: where a usage placeholder takes its candidates ------
@@ -105,6 +125,7 @@
 # @defcompletion value         none
 # @defcompletion text          none
 # @defcompletion n             none
+# @defcompletion uid           none
 # @defcompletion interpreter   none
 # @defcompletion words         none
 #@end
@@ -186,6 +207,20 @@ _help1() {
 #@end
 _help_environment0() {
         cat "$VM_BAKE_TEMPLATE_DIR/manual/topic-environment.md"
+}
+
+#@help _help_environment1
+# @internal arity-1 sibling of 'help environment': the word after it makes a command path (environment init), not the topic -- help_render query
+#@end
+_help_environment1() {
+        help_render query "environment $1"
+}
+
+#@help _help_environment2
+# @internal arity-2 sibling of 'help environment' (three-word command paths, e.g. environment cache on)
+#@end
+_help_environment2() {
+        help_render query "environment $1 $2"
 }
 
 #@help _help2
@@ -384,6 +419,7 @@ complete_values() {
         guest) ls "$base/guest" 2>/dev/null ;;
         dowry) ls "$base/dowry" 2>/dev/null ;;
         hostkey) ls "$base/hostkey" 2>/dev/null ;;
+        switch) ls "$base/switch" 2>/dev/null ;;
         database)
                 for d in "$VM_BAKE_ROOT"/*/; do
                         d=${d%/}; [ -d "$d/.env" ] || continue

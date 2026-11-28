@@ -1,0 +1,2 @@
+cat
+# The replay line of a switch record (switch dump record), pinned to cat: 'dump all' prints it, 'restore' runs it.

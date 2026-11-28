@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the image bake (image print write), pinned to sudo sh: it writes into the mounted image. Inspect first: vm-bake setintp image_print_write cat.

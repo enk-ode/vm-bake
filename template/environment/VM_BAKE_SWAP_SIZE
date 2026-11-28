@@ -1,0 +1,2 @@
+2G
+# @summary Size of the swap partition image disk partition adds to a release bake (gpart -s): the dump device of every guest of the image (dumpdev=AUTO), so a panic leaves a minidump in /var/crash and a line in /var/log/crash.log -- large enough for a minidump of the template's memory (a few hundred MB for 4G).

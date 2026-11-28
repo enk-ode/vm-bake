@@ -1,0 +1,2 @@
+VK7JG-NPHTM-C97JM-9MPGT-3V66T
+# @summary Product key autounattend.xml hands Setup to pick the edition VM_BAKE_WINDOWS_EDITION; Microsoft's generic key of that edition (the one for Pro here) picks and activates nothing -- activation is the guest's business afterwards (slmgr /ipk with a key of your own, or a digital licence).

@@ -10,7 +10,7 @@ A FreeBSD host with ZFS, [vm-bhyve](https://github.com/churchers/vm-bhyve)
 configured (a `vm_dir`, a switch on a bridge), `sudo` for the invoking
 user, and the base system's `makefs`, `bsdtar`, `mdconfig`, `gpart`,
 `newfs`. The guests live in a network of their own behind the host's pf;
-the host passes `VM_BAKE_SSH_PORT` (2222) into it. Optional: `xephyr` for
+the host passes `VM_BAKE_SSH_PORT` (2222) into it. Optional: `xephyr` and `xpra` for
 X sessions, `tmux` when vm-bhyve's `console=tmux` is in use, `pandoc` and
 `mandoc` for `make manpage`.
 
@@ -25,6 +25,18 @@ X sessions, `tmux` when vm-bhyve's `console=tmux` is in use, `pandoc` and
 `make install` puts a wrapper into `$PREFIX/bin` that execs this checkout,
 so `git pull` updates the tool. `make check` runs the architecture rules;
 `make test` runs them and the unit suite.
+
+That is a development install: the tool that runs is the checkout, and
+whoever can write the checkout changes the tool. The installation for a
+machine in use is the package:
+
+    make package
+    sudo pkg add pkg/vm-bake-<version>.pkg
+
+It puts the tool under `/usr/local/lib/vm-bake`, owned by root and
+read-only, and the wrapper at `/usr/local/bin/vm-bake`. A new version is a
+new package (`pkg add -f`); remove a wrapper of the development install
+(`make PREFIX=$HOME uninstall`) so that the shell finds the package's.
 
 ## The database
 
@@ -98,10 +110,10 @@ pins, the three layers of the environment and the logs. The manual
 ## Traces
 
 Every call writes what it generated and what the interpreter answered
-under `~/.vm-bake/db/.log/<date>/`, one file per anchor:
+under `~/.vm-bake/db/.log/vm-bake/host/<date>/`, one file per anchor:
 
-    ls ~/.vm-bake/db/.log/$(date +%Y%m%d)/ | tail
-    less ~/.vm-bake/db/.log/$(date +%Y%m%d)/*image_make_freebsd*.trace
+    ls ~/.vm-bake/db/.log/vm-bake/host/$(date +%Y-%m-%d)/ | tail
+    less ~/.vm-bake/db/.log/vm-bake/host/$(date +%Y-%m-%d)/*image_make_freebsd*.trace
 
 A bake that went wrong is read there first: the trace shows the resolved
 interpreter, the exact text handed to it, and its output. Nothing is
@@ -111,12 +123,14 @@ re-run to find out what happened.
 
 - `TUTORIAL_FREEBSD.md` -- the chroot way: pkgbase, the builder guest, the
   first image and the first guest.
-- `TUTORIAL_LINUX.md` -- the cloud-init way: a Debian cloud image, apt
+- `TUTORIAL_DEBIAN.md` -- the cloud-init way: a Debian cloud image, apt
   sources with their keys, files from dowries.
 - `TUTORIAL_OPENBSD.md` -- the autoinstall way: the install ISO, the
   response file and the site set, the console driver.
 - `TUTORIAL_ALPINE.md` -- the apkovl way: the live ISO and an overlay on a
   second CD.
+- `TUTORIAL_WINDOWS.md` -- the unattend way: the install ISO repacked with
+  an answer file and setup.ps1, OpenSSH and winget from the box.
 - `TUTORIAL_VIEW.md` -- one home: the view, home lines, the dowry, the
   guest's repositories.
 - `WALKTHROUGH.md` -- the whole chain for a FreeBSD development guest,

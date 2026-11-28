@@ -1,0 +1,2 @@
+xfreerdp3
+# @summary Remote desktop client 'session create rdp' puts into the session script of a Windows guest: xfreerdp3 of net/freerdp3 on the host, called with /v:<guest>.<domain> /u:<user> /cert:tofu /dynamic-resolution +clipboard.

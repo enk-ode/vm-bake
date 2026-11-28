@@ -63,7 +63,7 @@ in a guest.
 
 ## The bake
 
-    vm-bake image make linux debian-dev v1
+    vm-bake image make debian debian-dev v1
     vm-bake image list
 
 Three steps: `image create` (the cloud image fetched, verified, written
@@ -94,15 +94,19 @@ start.
 
     vm-bake guest make img:debian-dev:v1 pannonia 172.16.100.105/24
     vm-bake guest start pannonia
-    ssh -p 2222 brj@pannonia.local
+    ssh -i <key> -p 2222 brj@pannonia.local   # <key>: the private half of VM_BAKE_HOST_KEY
 
 ## When the first boot fails
 
 The console of the throwaway guest is read by `image firstboot report`,
-whose trace under `~/.vm-bake/db/.log/<date>/` keeps what the guest
+whose trace under `~/.vm-bake/db/.log/vm-bake/host/<date>/` keeps what the guest
 printed. A guest that did not come up within a minute, or did not power
 off within an hour, ends the bake with an error; the throwaway guest is
 then still there for inspection (`vm list`, `vm console firstboot`), and
 the next bake's `image firstboot conf write` overwrites its configuration.
+After a first boot that succeeded, the throwaway guest's directory is gone
+with its console log; `image firstboot log place` keeps that log beside
+the disk as `VM_BAKE_IMAGE_DIR/<image>/console.log`, so what the installer
+printed stays readable after the bake.
 A bake that died with the lock: `vm-bake image lock drop`, then `vm-bake
 image drop img:debian-dev:v1`.

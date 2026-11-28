@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the image bake (image unattend pack), pinned to sudo sh: md, mount_udf and umount need root; the medium is written as root. Inspect first: vm-bake setintp image_unattend_pack cat.

@@ -68,6 +68,19 @@ terminal: until then it sits on the profile's `sudo sh` and would act on
 the host, where the image is not mounted. Every bake step checks the pins
 first (`image check pins`) and stops with the strays named.
 
+What pkg says during `image pkg install` -- every try under a header with
+time, image and try number, then the progress and the error lines -- is
+kept in `/var/log/vm-bake/pkg-install.log` where the install runs, the
+builder or the host. For the builder the source is implied, no template
+line needed:
+
+    vm-bake guest log show bake pkg-install
+
+A bake whose fetches break off gets `VM_BAKE_PKG_DEBUG_LEVEL` set to 1 for
+the next run: pkg then writes its own account of each fetch into that log
+(the URL, the options, a resume). The break-off line of the bake names the
+place to read.
+
 ## The bake
 
 An image is `img:<name>:<version>`: the name is the template's, the
@@ -89,8 +102,10 @@ the same for any step or act. The acts that need root (zfs, md, gpart,
 newfs, mount) are pinned to `sudo sh`; sudo asks once within its timeout.
 One bake at a time: `image create` takes a lock, `image seal` drops it; a
 bake that died with the lock held is released with `vm-bake image lock
-drop`, the half-baked image with `vm-bake image drop img:freebsd-dev:v1`.
-Every step leaves its trace under `~/.vm-bake/db/.log/<date>/`.
+drop`, the half-baked image with `vm-bake image drop img:freebsd-dev:v1` -- when
+the bake broke off in the builder, the drop lets the cache and the disk go
+there and shuts the builder down first (`image drop builder`).
+Every step leaves its trace under `~/.vm-bake/db/.log/vm-bake/host/<date>/`.
 
 ## The guest
 
@@ -101,7 +116,7 @@ clone before the first start, because no one is root inside:
     vm-bake guest make img:freebsd-dev:v1 dalmatia 172.16.100.101/24
     vm-bake guest start dalmatia
     vm-bake guest list
-    ssh -p 2222 brj@dalmatia.local
+    ssh -i <key> -p 2222 brj@dalmatia.local   # <key>: the private half of VM_BAKE_HOST_KEY
 
 `guest make` also makes the guest's ssh host key when none of that name is
 kept (`hostkey list`), so the guest answers with the same identity after
@@ -128,6 +143,33 @@ is looked up in the system's path, /usr/local included:
 The name is an identifier (letters, digits, underscore); the user must be
 root or in the template's user list, which the bake checks first (`image
 check daemons`). A daemon never runs in the bake, only in a guest.
+
+## The logs of a guest
+
+`guest log show` reads the logs of a running guest in one go, each source
+under a header line, the host's `vm-bhyve.log` of the guest first and the
+rest over one ssh. A FreeBSD guest brings `/var/log/messages`,
+`/var/log/console.log` (what syslog sends to the console), `dmesg`,
+`/var/log/crash.log` and `/var/log/<name>.log` of every daemon line
+without a word. The bake makes the two files readable (`image log
+write`), gives the disk a swap partition (`VM_BAKE_SWAP_SIZE`) and turns
+`dumpdev=AUTO` on: a panic leaves its minidump in `/var/crash` at the
+next boot, and the rc.d script `crashlog` copies savecore's `info.last`
+(the panic string, the kernel, the time) into `crash.log` for everyone
+to read. A `log` line
+of the template adds what a program writes on its own (`include`, a file,
+absolute or relative to the home of the user who reads it) or what is no
+file at all (`source`, a plain command whose output is the log):
+
+    vm-bake template log add proton-bridge include bridge-own .config/protonmail/bridge-v3/logs/bridge.log
+    vm-bake template log add proton-bridge source ports 'sockstat -4l'
+    vm-bake guest log list andalusia
+    vm-bake guest log show andalusia
+    vm-bake guest log show andalusia bridge-own
+
+`guest log list` names the sources with their origin; a name after `show`
+reads that source alone. `VM_BAKE_LOG_LINES` (50) is the tail of every
+included file.
 
 ## Rebuilding
 

@@ -91,7 +91,7 @@ iso` takes the digest, `image seal` the snapshot.
 
 Every wait has its seconds; a wait that runs out prints the last screen,
 powers the guest off and ends the bake. The console driver's trace under
-`~/.vm-bake/db/.log/<date>/` holds the dialogue.
+`~/.vm-bake/db/.log/vm-bake/host/<date>/` holds the dialogue.
 
 ## One sudo for the whole bake
 
@@ -127,5 +127,5 @@ CD. The hook `/usr/local/libexec/vm-bake-seed`, the one line of
 
     vm-bake guest make img:openbsd-dev:v1 achaja 172.16.100.103/24
     vm-bake guest start achaja
-    ssh -p 2222 brj@achaja.local
-    ssh -p 2222 brj@achaja.local cat /etc/vm-bake/packages
+    ssh -i <key> -p 2222 brj@achaja.local   # <key>: the private half of VM_BAKE_HOST_KEY
+    ssh -i <key> -p 2222 brj@achaja.local cat /etc/vm-bake/packages

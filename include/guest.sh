@@ -6,7 +6,8 @@
 # snapshot under VM_BAKE_GUEST_DIR/<guest> (vm-bhyve's vm_dir), with its
 # configuration rendered from the image's template, its address written
 # into the clone's rc.conf offline (no root in the guest), on the switch
-# VM_BAKE_GUEST_SWITCH over the bridge VM_BAKE_GUEST_BRIDGE.
+# its template names ('service net <switch>', a switch record; without a
+# net line VM_BAKE_GUEST_SWITCH), whose record gives gateway and resolver.
 
 #@help
 # @defgroup guest  Guests
@@ -14,19 +15,23 @@
 #   A guest is a sealed image put to work: 'guest make <image> <guest>
 #   <address>' clones the image's snapshot into VM_BAKE_GUEST_DIR/<guest>,
 #   renders the vm-bhyve configuration (UEFI, cpu and memory from the
-#   template, virtio disk and network on VM_BAKE_GUEST_SWITCH) and writes
+#   template, virtio disk and network on the template's switch) and writes
 #   hostname, address and resolver into the clone's rc.conf from the
-#   host, because no one is root inside. The switch is created on the
-#   bridge VM_BAKE_GUEST_BRIDGE when it is missing. 'guest start' and
+#   host, because no one is root inside. The switch is a record ('switch
+#   add'): the template's 'service net <switch>' names it, VM_BAKE_GUEST_SWITCH
+#   stands in without a net line, the address must lie in its network, and
+#   'switch ensure' creates it on the record's bridge. 'guest start' and
 #   'guest stop' wrap vm-bhyve; 'guest drop' destroys the clone.
 #
 #   A guest whose template says 'service files view' has a view: the ZFS
-#   dataset VM_BAKE_VIEW_DIR/<guest> in the invoking user's home, which
+#   dataset VM_BAKE_VIEW_DIR/<guest> in the owner's home (vm-bake help, the topic Owner), which
 #   the guest mounts over virtio-9p as its whole home. There is one home,
 #   the host's; the guest writes its own things into its view, sees of the
 #   rest what the template's home lines allow ('guest start' hangs them in
 #   as nullfs overlays, ro or rw), and has its own clones of the host's
-#   repositories ('guest repo add'), which the host fetches back. The view
+#   repositories ('guest repo add'), which the host fetches back. A share
+#   line of the template hands it a directory of the host outside that home,
+#   read-only, as a 9p device of its own ('template share add'). The view
 #   survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 #@end
 
@@ -38,31 +43,44 @@
 
 #@help ___guest_make3
 # @command guest make <image> <guest> <address>
-# @summary Make a guest from a sealed image: the image has a record and a digest, the guest name is a record name and free, the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure) and every home path of the template there; then the switch ensured, the record, the view of the host's home when the template says so (kept across rebuilds), the clone of @image, the configuration, the network written into the clone, the template's home paths seeded into the users' homes (a guest with a view takes them as overlays at 'guest start' instead), the ssh host key the guest carries installed (a resource of the database under a name of its own, made under the guest's name when the record binds none), the host's unbound told the name
+# @summary Make a guest from a sealed image: the image has a record and a digest, the guest name is a record name and free, the address IPv4 with prefix and inside the network of the template's switch (its record), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure) and every home path of the template there; then the switch ensured, the record, the view of the host's home when the template says so (kept across rebuilds), the clone of @image, the configuration, the network written into the clone, the template's home paths seeded into the users' homes (a guest with a view takes them as overlays at 'guest start' instead), the ssh host key the guest carries installed (a resource of the database under a name of its own, made under the guest's name when the record binds none), the host's unbound told the name
 # @group   guest
 # @example vm-bake guest make freebsd-builder-20261101 bake 172.16.100.250/24
 # @see     guest start
 # @see     guest list
 # @see     image make freebsd
+# @see     switch add
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 ___guest_make3() {
+	local t="" cur="" chain="" p="" n=0 sw=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check record $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image check closed $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest name valid $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check absent $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest address valid $(sq "$3")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check network $(sq "$1") $(sq "$3")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo tree ensure"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check homes $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check data $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image tree ensure"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest switch ensure"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" switch ensure $(sq "$sw")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest log rotate ensure"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest record write $(sq "$1") $(sq "$2") $(sq "$3")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest hostkey ensure $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest view ensure $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest data ensure $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest clone $(sq "$2")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf write $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest data conf write $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest link write $(sq "$2")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest disk write $(sq "$2")"
@@ -72,13 +90,16 @@ ___guest_make3() {
 
 #@help ___guest_start1
 # @command guest start <guest>
-# @summary Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) and every home path of its template is there; then the dowry of its template placed in its view, the overlays of the template hung in (a guest without a view: a note), the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo ensure' -- the clones its record lists made on its disk once it answers ssh
+# @summary Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) every home path of its template is there and its shares can be carried (guest check shares); then the dowry of its template placed in its view, the overlays of the template hung in and the scratch of its engine databases after them (a guest without a view: a note), the shares of its template written into its configuration and into the fstab of its clone, the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo ensure' -- the clones its record lists made on its disk once it answers ssh
 # @group   guest
 # @example vm-bake guest start bake
 # @see     guest stop
 # @see     guest make
 # @see     guest dowry place
 # @see     guest view mount
+# @see     guest view scratch mount
+# @see     guest share conf write
+# @see     guest share write
 # @see     guest report
 #@end
 ___guest_start1() {
@@ -86,8 +107,12 @@ ___guest_start1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check stopped $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo tree ensure"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check homes $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check shares $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest dowry place $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest view mount $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest view scratch mount $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest share conf write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest share write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest report $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest fetched drop $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest run $(sq "$1")"
@@ -191,6 +216,36 @@ __guest_address_valid1() {
 	fi
 }
 
+#@help __guest_check_network2
+# @command guest check network <image> <address>
+# @summary The address lies in the network of the switch the image's template names (service net <switch> over the chain, else VM_BAKE_GUEST_SWITCH): the switch has a record, the prefix lengths agree, the network bits agree, the address is not the gateway's -- a comment line, else an error line
+# @group   guest
+# @internal
+# @see     guest make
+# @see     switch add
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+__guest_check_network2() {
+	local t="" cur="" chain="" p="" n=0 sw="" gw="" ok=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest make: the template $t hangs its guests on the switch $sw, which has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)")"; return 0; }
+	ok=$(printf '%s %s\n' "$2" "$gw" | awk -F'[ ./]' 'function ip(a, b, c, d) { return ((a * 256 + b) * 256 + c) * 256 + d } { if ($5 != $10) { print "prefix"; exit }; if (ip($1, $2, $3, $4) == ip($6, $7, $8, $9)) { print "gateway"; exit }; w = 2 ^ (32 - $5); print (int(ip($1, $2, $3, $4) / w) == int(ip($6, $7, $8, $9) / w)) ? "yes" : "network" }')
+	case "$ok" in
+	yes) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest address $2: in the network of switch $sw (gateway $gw)")" ;;
+	prefix) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest make: the address $2 has another prefix length than the switch $sw ($gw)")" ;;
+	gateway) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest make: the address $2 is the gateway of the switch $sw")" ;;
+	*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest make: the address $2 lies outside the network of the switch $sw ($gw), which the template $t names")" ;;
+	esac
+}
+
 #@help __guest_check_absent1
 # @command guest check absent <guest>
 # @summary No record and no directory of that name yet: a comment line, else an error line
@@ -258,18 +313,28 @@ __guest_check_record1() {
 	fi
 }
 
-#@help _guest_switch_ensure0
-# @command guest switch ensure
-# @summary Act terminal (root): the vm-bhyve switch VM_BAKE_GUEST_SWITCH exists, else created as a manual switch on the bridge VM_BAKE_GUEST_BRIDGE (the host's pf rules live on the bridge)
+#@help __guest_switch_ensure1
+# @command guest switch ensure <guest>
+# @summary Rewrite to 'switch ensure' for the switch the guest's template names (service net <switch> over the chain, else VM_BAKE_GUEST_SWITCH)
 # @group   guest
 # @internal
-# @see     guest make
-# @env     VM_BAKE_GUEST_SWITCH  the switch's name
-# @env     VM_BAKE_GUEST_BRIDGE  the existing bridge it attaches to
+# @see     image builder start
+# @see     switch ensure
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
-_guest_switch_ensure0() {
-	printf '%s\n' "vm switch list | awk 'NR > 1 && \$1 == \"$VM_BAKE_GUEST_SWITCH\"' | grep -q . || vm switch create -t manual -b '$VM_BAKE_GUEST_BRIDGE' '$VM_BAKE_GUEST_SWITCH' || exit 1"
-	printf '%s\n' "printf '# switch %s on %s\\n' '$VM_BAKE_GUEST_SWITCH' '$VM_BAKE_GUEST_BRIDGE' >&2"
+__guest_switch_ensure1() {
+	local img="" t="" cur="" chain="" p="" n=0 sw=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" switch ensure $(sq "$sw")"
 }
 
 #@help _guest_log_rotate_ensure0
@@ -286,7 +351,7 @@ _guest_switch_ensure0() {
 #@end
 _guest_log_rotate_ensure0() {
 	local f="$VM_BAKE_LOG_ROTATE_FILE" g=""
-	g=$(id -gn)
+	g=$(id -gn "$VM_BAKE_OWNER")
 	printf '%s\n' "install -d -m 755 $(sq "$(dirname "$f")") || exit 1"
 	printf '%s\n' "cat > '$f' <<'EOF_ROTATE'"
 	printf '%s\n' "# written by vm-bake (guest log rotate ensure) -- do not edit"
@@ -345,23 +410,17 @@ _guest_clone1() {
 	printf '%s\n' "printf '# guest %s: clone of %s@image at %s\\n' '$1' \"\$src\" '$VM_BAKE_GUEST_DIR/$1' >&2"
 }
 
-#@help _guest_conf_write1
-# @command guest conf write <guest>
-# @summary Act terminal (the invoking user: the clone is theirs): the vm-bhyve configuration VM_BAKE_GUEST_DIR/<guest>/<guest>.conf: UEFI, cpu and memory from the image's template (read at generation time), the cpu layout as cpu_sockets, cpu_cores and cpu_threads (the template's topology record, else 1 socket of <cpu> cores with 1 thread each -- without it bhyve invents two threads per core and the guest's scheduler believes in SMT that is not there; the product has to be the cpu count, else an error), disk0.img as virtio-blk, one virtio-net on VM_BAKE_GUEST_SWITCH, debug="yes" (vm-bhyve then keeps what bhyve says in <guest>/bhyve.log instead of throwing it away -- it costs nothing, bhyve writes only when it has something to report, and without it a bhyve that dies at startup leaves no reason behind), and when the template says 'service files view' the share home on VM_BAKE_VIEW_SLOT as bhyve_options (vm-bhyve hands that option to bhyve raw), which the image mounts as its home; an autoinstall guest (OpenBSD) gets -w among the bhyve_options -- bhyve then ignores the MSRs OpenBSD's kernel touches and bhyve does not implement, without it bhyve dies at the kernel's first instructions
+#@help __guest_conf1
+# @command guest conf <guest>
+# @summary The guest's vm-bhyve configuration, by the bake of its image's template (read at generation time; no bake record is chroot): rewrite to 'guest conf <bake> <guest>' -- chroot, cloud-init, autoinstall and apkovl end in 'guest conf write' (virtio devices), unattend in 'guest conf windows write' (the devices Windows drives in-box)
 # @group   guest
 # @internal
 # @see     guest make
-# @see     template topology
-# @see     guest view ensure
-# @env     VM_BAKE_GUEST_DIR  the guests' directory
-# @env     VM_BAKE_GUEST_SWITCH  the switch the guest hangs on
-# @env     VM_BAKE_VIEW_DIR  the views' directory, the share's path on the host
-# @env     VM_BAKE_VIEW_SLOT  the PCI slot of the virtio-9p device
-# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+# @see     guest conf write
+# @see     guest conf windows write
 #@end
-_guest_conf_write1() {
-	local conf="$VM_BAKE_GUEST_DIR/$1/$1.conf" img="" t="" cur="" chain="" p="" n=0 a="" res="" top="" dir="$VM_BAKE_VIEW_DIR" view=no bake="" addr="" mac="" opts=""
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+__guest_conf1() {
+	local img="" t="" cur="" chain="" p="" n=0 a="" bake=""
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -370,47 +429,122 @@ _guest_conf_write1() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
+	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/bake" && IFS= read -r bake < "$VM_BAKE_BASE/template/$a/bake"; done
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf $(sq "${bake:-chroot}") $(sq "$1")"
+}
+
+#@help __guest_conf_chroot1
+# @internal the chroot case of 'guest conf <guest>' (guest conf chroot <guest>): rewrite to 'guest conf write <guest>'
+#@end
+__guest_conf_chroot1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf write $(sq "$1")"
+}
+
+#@help __guest_conf_cloud_init1
+# @internal the cloud-init case of 'guest conf <guest>' (guest conf cloud-init <guest>): rewrite to 'guest conf write <guest>'
+#@end
+__guest_conf_cloud_init1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf write $(sq "$1")"
+}
+
+#@help __guest_conf_autoinstall1
+# @internal the autoinstall case of 'guest conf <guest>' (guest conf autoinstall <guest>): rewrite to 'guest conf write <guest>'
+#@end
+__guest_conf_autoinstall1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf write $(sq "$1")"
+}
+
+#@help __guest_conf_apkovl1
+# @internal the apkovl case of 'guest conf <guest>' (guest conf apkovl <guest>): rewrite to 'guest conf write <guest>'
+#@end
+__guest_conf_apkovl1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest conf write $(sq "$1")"
+}
+
+#@help __guest_conf2
+# @internal dispatch fallback of 'guest conf <bake> <guest>' for a bake that is none of chroot, cloud-init, autoinstall, apkovl and unattend: an error line
+#@end
+__guest_conf2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest conf: the image of $2 was baked by $1, which has no configuration (chroot | cloud-init | autoinstall | apkovl | unattend)")"
+}
+
+#@help _guest_conf_write1
+# @command guest conf write <guest>
+# @summary Act terminal (the invoking user: the clone is theirs): the vm-bhyve configuration VM_BAKE_GUEST_DIR/<guest>/<guest>.conf: UEFI, cpu and memory from the image's template (read at generation time), the cpu layout as cpu_sockets, cpu_cores and cpu_threads (the template's topology record, else 1 socket of <cpu> cores with 1 thread each -- without it bhyve invents two threads per core and the guest's scheduler believes in SMT that is not there; the product has to be the cpu count, else an error), disk0.img as virtio-blk, one virtio-net on VM_BAKE_GUEST_SWITCH with the MAC of the guest's address (58:9c:fc and its last three octets: the record says which MAC the guest carries), debug="yes" (vm-bhyve then keeps what bhyve says in <guest>/bhyve.log instead of throwing it away -- it costs nothing, bhyve writes only when it has something to report, and without it a bhyve that dies at startup leaves no reason behind), and when the template says 'service files view' the share home on VM_BAKE_VIEW_SLOT as bhyve_options (vm-bhyve hands that option to bhyve raw), which the image mounts as its home; an autoinstall guest (OpenBSD) gets -w among the bhyve_options -- bhyve then ignores the MSRs OpenBSD's kernel touches and bhyve does not implement, without it bhyve dies at the kernel's first instructions
+# @group   guest
+# @internal
+# @see     guest make
+# @see     template topology
+# @see     guest view ensure
+# @env     VM_BAKE_GUEST_DIR  the guests' directory
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_VIEW_DIR  the views' directory, the share's path on the host
+# @env     VM_BAKE_VIEW_SLOT  the PCI slot of the virtio-9p device
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_guest_conf_write1() {
+	local conf="$VM_BAKE_GUEST_DIR/$1/$1.conf" img="" t="" cur="" chain="" p="" n=0 a="" res="" top="" dir="$VM_BAKE_VIEW_DIR" view=no bake="" addr="" mac="" opts="" sw=""
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/resource" && IFS= read -r res < "$VM_BAKE_BASE/template/$a/resource"; done
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/topology" && IFS= read -r top < "$VM_BAKE_BASE/template/$a/topology"; done
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/bake" && IFS= read -r bake < "$VM_BAKE_BASE/template/$a/bake"; done
 	IFS= read -r addr 2>/dev/null < "$VM_BAKE_BASE/guest/$1/address" || addr=""
-	mac=$(printf '%s' "${addr%/*}" | awk -F. '{ printf "58:9c:fc:%02x:%02x:%02x", $2, $3, $4 }')
+	mac=$(guest_mac "$addr")
 	awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'files view' && view=yes
 	set -- "$1" ${res:-1 1G 0}
 	top=${top:-1 $2 1}
 	test "$(printf '%s' "$top" | awk '{ print $1 * $2 * $3 }')" = "$2" || { generate_error "guest conf write: the topology of $t is '$top', whose product is not the cpu count $2 of its resource record (template topology $t <sockets> <cores> <threads>, or template resource)"; return 0; }
 	printf '%s\n' "cat > '$conf' <<'EOF_CONF'"
-	printf '%s\n' 'loader="uefi"' "cpu=$2" "memory=$3" "cpu_sockets=$(printf '%s' "$top" | cut -d' ' -f1)" "cpu_cores=$(printf '%s' "$top" | cut -d' ' -f2)" "cpu_threads=$(printf '%s' "$top" | cut -d' ' -f3)" 'network0_type="virtio-net"' "network0_switch=\"$VM_BAKE_GUEST_SWITCH\"" 'disk0_type="virtio-blk"' 'disk0_name="disk0.img"' 'debug="yes"'
+	printf '%s\n' 'loader="uefi"' "cpu=$2" "memory=$3" "cpu_sockets=$(printf '%s' "$top" | cut -d' ' -f1)" "cpu_cores=$(printf '%s' "$top" | cut -d' ' -f2)" "cpu_threads=$(printf '%s' "$top" | cut -d' ' -f3)" 'network0_type="virtio-net"' "network0_switch=\"$sw\"" "network0_mac=\"$mac\"" 'disk0_type="virtio-blk"' 'disk0_name="disk0.img"' 'debug="yes"'
 	test "$view" = no || opts="-s $VM_BAKE_VIEW_SLOT,virtio-9p,home=$dir/$1"
 	test "$bake" != autoinstall || opts="${opts:+$opts }-w"
 	test -z "$opts" || printf '%s\n' "bhyve_options=\"$opts\""
-	case "$bake" in cloud-init|autoinstall|apkovl) printf '%s\n' "network0_mac=\"$mac\"" 'disk1_type="ahci-cd"' "disk1_name=\"$VM_BAKE_GUEST_DIR/$1/seed.iso\"" 'disk1_dev="custom"' ;; esac
+	case "$bake" in cloud-init|autoinstall|apkovl) printf '%s\n' 'disk1_type="ahci-cd"' "disk1_name=\"$VM_BAKE_GUEST_DIR/$1/seed.iso\"" 'disk1_dev="custom"' ;; esac
 	printf '%s\n' "EOF_CONF"
 	printf '%s\n' "printf '# guest %s: %s (cpu %s as %s, memory %s, view $view)\\n' '$1' '$conf' '$2' $(sq "$top") '$3' >&2"
 }
 
 #@help _guest_network_write1
 # @command guest network write <guest>
-# @summary Act terminal (root): the clone's disk0.img attached as md, its root mounted by the image's label, hostname, the address on vtnet0 and the gateway VM_BAKE_GUEST_GATEWAY appended to rc.conf, resolv.conf pointing at the gateway, sshd bound to the address (ListenAddress), unmounted and detached -- the guest has no root, the host writes its network
+# @summary Act terminal (root): the clone's disk0.img attached as md, its root mounted by the image's label, hostname, the address on vtnet0 and the gateway of the template's switch (its record) appended to rc.conf, resolv.conf pointing at the gateway, sshd bound to the address (ListenAddress), unmounted and detached -- the guest has no root, the host writes its network
 # @group   guest
 # @internal
 # @see     guest make
 # @env     VM_BAKE_GUEST_DIR  the guests' directory
-# @env     VM_BAKE_GUEST_GATEWAY  the host's address on the bridge: gateway and resolver of the guests
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _guest_network_write1() {
-	local img="" addr="" disk="$VM_BAKE_GUEST_DIR/$1/disk0.img" mnt="$VM_BAKE_GUEST_DIR/$1/mnt"
+	local img="" addr="" disk="$VM_BAKE_GUEST_DIR/$1/disk0.img" mnt="$VM_BAKE_GUEST_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 sw="" gw=""
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r addr 2>/dev/null < "$VM_BAKE_BASE/guest/$1/address" || addr=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "guest network write: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	printf '%s\n' "md=\$(mdconfig -a -t vnode -f '$disk') || exit 1"
 	printf '%s\n' "mkdir -p '$mnt' && mount -t ufs '/dev/gpt/$img-root' '$mnt' || { mdconfig -d -u \"\${md#md}\"; exit 1; }"
 	printf '%s\n' "cat >> '$mnt/etc/rc.conf' <<'EOF_NET'"
-	printf '%s\n' "hostname=\"$1\"" "ifconfig_vtnet0=\"inet $addr\"" "defaultrouter=\"$VM_BAKE_GUEST_GATEWAY\""
+	printf '%s\n' "hostname=\"$1\"" "ifconfig_vtnet0=\"inet $addr\"" "defaultrouter=\"$gw\""
 	printf '%s\n' "EOF_NET"
-	printf '%s\n' "printf 'nameserver %s\\n' '$VM_BAKE_GUEST_GATEWAY' > '$mnt/etc/resolv.conf' && chmod 644 '$mnt/etc/resolv.conf'"
+	printf '%s\n' "printf 'nameserver %s\\n' '$gw' > '$mnt/etc/resolv.conf' && chmod 644 '$mnt/etc/resolv.conf'"
 	printf '%s\n' "test ! -f '$mnt/etc/ssh/sshd_config' || printf 'ListenAddress %s\\n' '${addr%/*}' >> '$mnt/etc/ssh/sshd_config'"
 	printf '%s\n' "umount '$mnt' && rmdir '$mnt' && mdconfig -d -u \"\${md#md}\" || exit 1"
-	printf '%s\n' "printf '# guest %s: %s on vtnet0, gateway %s\\n' '$1' '$addr' '$VM_BAKE_GUEST_GATEWAY' >&2"
+	printf '%s\n' "printf '# guest %s: %s on vtnet0, gateway %s\\n' '$1' '$addr' '$gw' >&2"
 }
 
 #@help _guest_dns_write0
@@ -572,11 +706,11 @@ _guest_tag_table1() {
 	awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -v '(none)' || true
 }
 
-#@help _guest_find1
+#@help __guest_find1
 # @internal arity-1 sibling of 'guest find' (guest find <key> -- the key alone): every guest whose tags hold the key, whatever the text -- 'guest find <key> .'
 #@end
-_guest_find1() {
-	_guest_find2 "$1" .
+__guest_find1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest find $(sq "$1") ."
 }
 
 #@help _guest_find2
@@ -619,7 +753,7 @@ _guest_find2() {
 #@end
 __guest_check_homes1() {
 	local img="" t="" cur="" chain="" p="" n=0 h="" paths="" missing="" home=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -650,7 +784,7 @@ __guest_check_homes1() {
 #@end
 _guest_home_write1() {
 	local name="$1" img="" t="" cur="" chain="" p="" n=0 paths="" users="" disk="$VM_BAKE_GUEST_DIR/$1/disk0.img" mnt="$VM_BAKE_GUEST_DIR/$1/mnt" h="" line="" u="" s="" uid="" home=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -692,7 +826,7 @@ _guest_home_write1() {
 #@end
 __guest_check_view1() {
 	local dir="$VM_BAKE_VIEW_DIR" img="" t="" cur="" chain="" p="" n=0 ok=no
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -720,9 +854,9 @@ __guest_check_view1() {
 #@end
 _guest_view_tree_ensure0() {
 	local dir="$VM_BAKE_VIEW_DIR" home="" u="" g="" rel="" carrier="" parent="" head=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	case "$dir" in "~/"*) dir="$home${dir#\~}" ;; esac
-	u=$(id -un); g=$(id -gn)
+	u=$VM_BAKE_OWNER; g=$(id -gn "$VM_BAKE_OWNER")
 	case "$dir" in "$home/"*) rel=${dir#"$home/"} ;; *) rel="" ;; esac
 	test -n "$rel" || { generate_error "guest view tree ensure: VM_BAKE_VIEW_DIR ($dir) lies outside the home of $u ($home), and a view is a part of that home"; return 0; }
 	carrier=$(df "$home" 2>/dev/null | awk 'NR == 2 { print $1 }')
@@ -751,8 +885,8 @@ _guest_view_tree_ensure0() {
 #@end
 _guest_view_ensure1() {
 	local dir="$VM_BAKE_VIEW_DIR" img="" t="" cur="" chain="" p="" n=0 u="" g=""
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
-	u=$(id -un); g=$(id -gn)
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
+	u=$VM_BAKE_OWNER; g=$(id -gn "$VM_BAKE_OWNER")
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -792,7 +926,7 @@ ___guest_dowry_place1() {
 #@end
 _guest_dowry_place_idem1() {
 	local name="$1" dir="$VM_BAKE_VIEW_DIR" img="" t="" cur="" chain="" p="" n=0 lines="" l="" dw="" dest="" src=""
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -826,7 +960,7 @@ _guest_dowry_place_idem1() {
 #@end
 _guest_dowry_place_overwrite1() {
 	local name="$1" dir="$VM_BAKE_VIEW_DIR" img="" t="" cur="" chain="" p="" n=0 lines="" l="" dw="" dest="" src=""
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -851,11 +985,12 @@ _guest_dowry_place_overwrite1() {
 
 #@help _guest_view_mount1
 # @command guest view mount <guest>
-# @summary Act terminal (root): the view is there and every home line of the image's template (read at generation time over the chain, '<path> <mode>') is hung into it as a nullfs overlay, ro or rw as the line says, the directory in the view made first and its parents with it, all owned by the user -- the guest writes beside the overlay, not into it; before the overlays the mount point VM_BAKE_REPO_LOCAL, where the guest hangs the directory of its own disk in; a line already hung in is left alone (no install -d on a mounted ro directory, which would warn chown/chmod), a line from before the modes (a bare path) counts as ro; a ro line whose source is an engine database (.env, .tmp and .log in it -- vm-bake, elvboot and vpn-switch share that layout) gets .tmp from the view, a rw nullfs of <path>.tmp made beside the mount point with the layout's mode, so the database answers every reading command in the guest while the host's own scratch, bake lock and known_hosts stay out of its reach; .log is a unionfs when the kernel has it (kldstat -m unionfs, read at generation time), <path>.log of the view above the host's .log, so the guest writes its traces into the view and reads the host's beside them -- without unionfs .log is a rw nullfs of <path>.log alone and the host's traces stay hidden (kld_list="unionfs" in rc.conf loads the module at boot; at securelevel 1 nothing loads it later). No view in the template is a note, a path that is no directory on the host an error -- an overlay is a directory
+# @summary Act terminal (root): the view is there and every home line of the image's template (read at generation time over the chain, '<path> <mode>') is hung into it as a nullfs overlay, ro or rw as the line says, the directory in the view made first and its parents with it, all owned by the user -- the guest writes beside the overlay, not into it; before the overlays the mount point VM_BAKE_REPO_LOCAL, where the guest hangs the directory of its own disk in; a line already hung in is left alone (no install -d on a mounted ro directory, which would warn chown/chmod), a line from before the modes (a bare path) counts as ro. The scratch a ro engine database needs is 'guest view scratch mount', the next act of 'guest start'. No view in the template is a note, a path that is no directory on the host an error -- an overlay is a directory
 # @group   guest
 # @internal
 # @see     guest start
 # @see     guest view unmount
+# @see     guest view scratch mount
 # @see     template home add
 # @env     VM_BAKE_VIEW_DIR  the views' directory
 # @env     VM_BAKE_REPO_LOCAL  the clones' directory under the guest's home, its mount point made here
@@ -863,9 +998,9 @@ _guest_dowry_place_overwrite1() {
 #@end
 _guest_view_mount1() {
 	local name="$1" dir="$VM_BAKE_VIEW_DIR" home="" img="" t="" cur="" chain="" p="" n=0 lines="" l="" path="" mode="" u="" g="" parents="" d="" m=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	case "$dir" in "~/"*) dir="$home${dir#\~}" ;; esac
-	u=$(id -un); g=$(id -gn)
+	u=$VM_BAKE_OWNER; g=$(id -gn "$VM_BAKE_OWNER")
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -893,7 +1028,45 @@ _guest_view_mount1() {
 		while case "$p" in */*) ;; *) false ;; esac; do p=${p%/*}; parents="'$dir/$name/$p' $parents"; done
 		printf '%s\n' "mount | grep -q \" on $dir/$name/$path (\" || { install -d -o $(sq "$u") -g $(sq "$g") -m 755 $parents'$dir/$name/$path' && mount -t nullfs -o $mode '$home/$path' '$dir/$name/$path'; } || exit 1"
 		printf '%s\n' "printf '# guest %s: %s %s in its view\\n' '$name' '$path' '$mode' >&2"
+	done
+}
+
+#@help _guest_view_scratch_mount1
+# @command guest view scratch mount <guest>
+# @summary Act terminal (root): the scratch of every ro home line of the image's template (read at generation time over the chain) whose source is an engine database (.env, .tmp and .log in it -- vm-bake, elvboot and vpn-switch share that layout), after 'guest view mount' hung the line in read-only: .tmp from the view, a rw nullfs of <path>.tmp made beside the mount point with the layout's mode, so the database answers every reading command in the guest while the host's own scratch, bake lock and known_hosts stay out of its reach; .log as a unionfs when the kernel has it (kldstat -m unionfs, read at generation time), <path>.log of the view above the host's .log, so the guest writes its traces into the view and reads the host's beside them -- without unionfs .log is a rw nullfs of <path>.log alone and the host's traces stay hidden (kld_list="unionfs" in rc.conf loads the module at boot; at securelevel 1 nothing loads it later). A mount already there is left alone. No view in the template, or no database among the lines: a note; the view not there: an error
+# @group   guest
+# @internal
+# @see     guest start
+# @see     guest view mount
+# @see     guest view unmount
+# @env     VM_BAKE_VIEW_DIR  the views' directory
+# @env     VM_BAKE_INIT_DIR_CONFIG  the layout's modes of .tmp and .log
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_guest_view_scratch_mount1() {
+	local name="$1" dir="$VM_BAKE_VIEW_DIR" home="" img="" t="" cur="" chain="" p="" n=0 lines="" l="" path="" mode="" u="" g="" d="" m="" k=0
+	eval "home=~$VM_BAKE_OWNER"
+	case "$dir" in "~/"*) dir="$home${dir#\~}" ;; esac
+	u=$VM_BAKE_OWNER; g=$(id -gn "$VM_BAKE_OWNER")
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'files view' || { emit_note "guest $1: no view in the template $t, no scratch to hang in"; return 0; }
+	test -d "$dir/$1" || { generate_error "guest view scratch mount: $dir/$1 is not there -- the view is the home of this guest (guest view ensure $1)"; return 0; }
+	lines=$(awk -v base="$VM_BAKE_BASE" -v family=home -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -v '^copy ' | sort)
+	IFS='
+'; set -- $lines; IFS='
+'
+	for l; do
+		path=${l%% *}; mode=ro
+		case "$l" in *" "*) mode=${l##* } ;; esac
 		test "$mode" = ro && test -d "$home/$path/.env" && test -d "$home/$path/.tmp" && test -d "$home/$path/.log" || continue
+		k=$((k + 1))
 		for d in .tmp .log; do
 			m=$(printf '%s\n' "$VM_BAKE_INIT_DIR_CONFIG" | awk -F: -v d="$d" '$1 == d { print $2 }')
 			printf '%s\n' "install -d -o $(sq "$u") -g $(sq "$g") -m ${m:-0750} '$dir/$name/$path$d' || exit 1"
@@ -909,6 +1082,7 @@ _guest_view_mount1() {
 			fi
 		done
 	done
+	test "$k" -gt 0 || emit_note "guest $name: no engine database among the ro home lines of $t, no scratch to hang in"
 }
 
 #@help _guest_view_unmount1
@@ -922,7 +1096,7 @@ _guest_view_mount1() {
 #@end
 _guest_view_unmount1() {
 	local dir="$VM_BAKE_VIEW_DIR" m="" mounts=""
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	mounts=$(mount | awk -v p="$dir/$1/" 'index($3, p) == 1 { print $3 }' | sort -r)
 	test -n "$mounts" || { emit_note "guest $1: nothing hung into its view"; return 0; }
 	for m in $mounts; do
@@ -941,7 +1115,7 @@ _guest_view_unmount1() {
 #@end
 _guest_view_destroy1() {
 	local dir="$VM_BAKE_VIEW_DIR"
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	printf '%s\n' "ds=\$(zfs list -H -o name '$dir/$1' 2>/dev/null) || { printf '# guest %s: no view\\n' '$1' >&2; exit 0; }"
 	printf '%s\n' "zfs destroy -r \"\$ds\" || exit 1"
 	printf '%s\n' "printf '# guest %s: view %s destroyed\\n' '$1' \"\$ds\" >&2"
@@ -963,13 +1137,14 @@ ___guest_view_drop1() {
 
 #@help _guest_gone1
 # @command guest gone <guest>
-# @summary Act terminal: wait until the guest's bhyve process is gone (up to two minutes, then an error) -- 'vm stop' only sends the ACPI signal, and the view may be let go only after the last process of the guest has left it
+# @summary Act terminal: wait until the guest is gone (up to two minutes, then an error) -- 'vm stop' only sends the ACPI signal, and neither the vm instance nor the view may be taken away before the guest has shut down. Gone means vm-bhyve's run.lock has left the guest's directory and no bhyve process of that name is seen; the lock is what counts for an owner who is not root, a host with security.bsd.see_other_uids=0 shows him no process of root
 # @group   guest
 # @internal
 # @see     guest stop
+# @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where run.lock lies
 #@end
 _guest_gone1() {
-	printf '%s\n' "n=0; while pgrep -q -f 'bhyve: $1\$'; do n=\$((n + 1)); test \"\$n\" -lt 120 || { printf '# Error: guest %s still runs\\n' '$1' >&2; exit 1; }; sleep 1; done"
+	printf '%s\n' "n=0; while test -e '$VM_BAKE_GUEST_DIR/$1/run.lock' || pgrep -q -f 'bhyve: $1\$'; do n=\$((n + 1)); test \"\$n\" -lt 120 || { printf '# Error: guest %s still runs\\n' '$1' >&2; exit 1; }; sleep 1; done"
 	printf '%s\n' "printf '# guest %s is down\\n' '$1' >&2"
 }
 
@@ -1055,7 +1230,7 @@ ___guest_repo_add2() {
 #@end
 ___guest_repo_fetch2() {
 	local home="" branch=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	branch=$(HOME=$home git -C "$home/$2" symbolic-ref --short HEAD 2>/dev/null || printf main)
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check running $(sq "$1")"
@@ -1150,7 +1325,7 @@ ___guest_repo_hold1() {
 #@end
 _guest_repo_tree_ensure0() {
 	local home="" views="$VM_BAKE_REPO_VIEWS"
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	printf '%s\n' "test -d '$home/$views' || install -d -m 755 '$home/$views' || exit 1"
 	printf '%s\n' "printf '# mirrors: %s\\n' '$home/$views' >&2"
 }
@@ -1165,7 +1340,7 @@ _guest_repo_tree_ensure0() {
 #@end
 _guest_repo_mirror1() {
 	local home="" name="${1##*/}" views="$VM_BAKE_REPO_VIEWS"
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	printf '%s\n' "test -d '$home/$1/.git' || { printf '# Error: %s is no repository of the host\\n' '$home/$1' >&2; exit 1; }"
 	printf '%s\n' "if test -d '$home/$views/$name'; then test \"\$(git -C '$home/$views/$name' config --get remote.origin.url)\" = '$home/$1' || { printf '# Error: the mirror %s is of %s, not of %s\\n' '$home/$views/$name' \"\$(git -C '$home/$views/$name' config --get remote.origin.url)\" '$home/$1' >&2; exit 1; }; git -C '$home/$views/$name' fetch --prune origin || exit 1; else git clone --mirror --no-hardlinks '$home/$1' '$home/$views/$name' || exit 1; fi"
 	printf '%s\n' "printf '# repository %s: mirror %s\\n' '$1' '$home/$views/$name' >&2"
@@ -1212,8 +1387,8 @@ _guest_repo_unrecord2() {
 #@end
 _guest_repo_wait1() {
 	local key="$VM_BAKE_HOST_KEY"
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
-	printf '%s\n' "n=0; until ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 -o BatchMode=yes '$(id -un)@$1.$VM_BAKE_GUEST_DOMAIN' true 2>/dev/null; do n=\$((n + 1)); test \"\$n\" -lt 90 || { printf '# Error: guest %s does not answer ssh\\n' '$1' >&2; exit 1; }; sleep 2; done"
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
+	printf '%s\n' "n=0; until ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o ConnectTimeout=3 -o BatchMode=yes '$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN' true 2>/dev/null; do n=\$((n + 1)); test \"\$n\" -lt 90 || { printf '# Error: guest %s does not answer ssh\\n' '$1' >&2; exit 1; }; sleep 2; done"
 	printf '%s\n' "printf '# guest %s answers ssh after %s tries\\n' '$1' \"\$n\" >&2"
 }
 
@@ -1232,7 +1407,7 @@ _guest_repo_wait1() {
 #@end
 _guest_repo_clone2() {
 	local key="$VM_BAKE_HOST_KEY" name="${2##*/}" views="$VM_BAKE_REPO_VIEWS" loc="$VM_BAKE_REPO_LOCAL" home="" uname="" uemail="" cfg="" remote=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	case "$key" in "~/"*) key="$home${key#\~}" ;; esac
 	uname=$(HOME=$home git -C "$home/$2" config --get user.name 2>/dev/null || true)
 	uemail=$(HOME=$home git -C "$home/$2" config --get user.email 2>/dev/null || true)
@@ -1240,7 +1415,7 @@ _guest_repo_clone2() {
 	test -z "$uemail" || cfg="${cfg}git -C '$loc/$name' config user.email $(sq "$uemail") && "
 	test -z "$cfg" || cfg="; ${cfg}printf '# guest %s: %s commits as %s\\n' '$1' '$loc/$name' $(sq "${uname:-?} <${uemail:-?}>") >&2 || exit 1"
 	remote="if test -e '$loc/$name'; then printf '# guest %s: %s is there already\\n' '$1' '$loc/$name' >&2; else git clone \"\$HOME/$views/$name\" '$loc/$name' && printf '# guest %s: clone of %s at %s\\n' '$1' '$2' '$loc/$name' >&2 || exit 1; fi$cfg"
-	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$(id -un)@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
+	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
 }
 
 #@help _guest_repo_refs2
@@ -1257,10 +1432,10 @@ _guest_repo_clone2() {
 #@end
 _guest_repo_refs2() {
 	local key="$VM_BAKE_HOST_KEY" home="" name="${2##*/}" loc="$VM_BAKE_REPO_LOCAL"
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	case "$key" in "~/"*) key="$home${key#\~}" ;; esac
 	printf '%s\n' "test -d '$home/$2/.git' || { printf '# Error: %s is no repository of the host\\n' '$home/$2' >&2; exit 1; }"
-	printf '%s\n' "git -C '$home/$2' -c core.sshCommand=$(sq "ssh -i ${key%.pub} -o UserKnownHostsFile=$VM_BAKE_BASE/.tmp/known_hosts.$1 -o StrictHostKeyChecking=accept-new -o BatchMode=yes") fetch --no-tags --prune 'ssh://$(id -un)@$1.$VM_BAKE_GUEST_DOMAIN:$VM_BAKE_SSH_PORT/~/$loc/$name' '+refs/heads/*:refs/remotes/$1/*' || exit 1"
+	printf '%s\n' "git -C '$home/$2' -c core.sshCommand=$(sq "ssh -i ${key%.pub} -o UserKnownHostsFile=$VM_BAKE_BASE/.tmp/known_hosts.$1 -o StrictHostKeyChecking=accept-new -o BatchMode=yes") fetch --no-tags --prune 'ssh://$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN:$VM_BAKE_SSH_PORT/~/$loc/$name' '+refs/heads/*:refs/remotes/$1/*' || exit 1"
 	printf '%s\n' "printf '# guest %s: its branches are %s/* in %s now\\n' '$1' '$1' '$home/$2' >&2"
 }
 
@@ -1275,12 +1450,12 @@ _guest_repo_refs2() {
 #@end
 _guest_repo_merge2() {
 	local home="" branch=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	branch=$(HOME=$home git -C "$home/$2" symbolic-ref --short HEAD 2>/dev/null || printf main)
 	printf '%s\n' "test -d '$home/$2/.git' || { printf '# Error: %s is no repository of the host\\n' '$home/$2' >&2; exit 1; }"
 	printf '%s\n' "git -C '$home/$2' rev-parse --verify -q '$1/$branch' >/dev/null || { printf '# Error: %s has no branch %s of guest %s (guest repo fetch first)\\n' '$home/$2' '$branch' '$1' >&2; exit 1; }"
 	printf '%s\n' "git -C '$home/$2' log --oneline '$branch..$1/$branch' | sed 's/^/# /' >&2"
-	printf '%s\n' "git -C '$home/$2' merge --ff-only '$1/$branch' >&2 || { printf '# Error: %s: %s does not fast-forward onto %s/%s (the host has commits of its own there; merge by hand)\\n' '$home/$2' '$branch' '$1' '$branch' >&2; exit 1; }"
+	printf '%s\n' "git -C '$home/$2' merge --ff-only '$1/$branch' >&2 || { printf '# Error: %s: %s does not fast-forward onto %s/%s (the host has commits or uncommitted changes of its own there, git says which above; merge by hand)\\n' '$home/$2' '$branch' '$1' '$branch' >&2; exit 1; }"
 	printf '%s\n' "printf '# guest %s: %s of %s is %s/%s now\\n' '$1' '$branch' '$home/$2' '$1' '$branch' >&2"
 }
 
@@ -1297,9 +1472,9 @@ _guest_repo_merge2() {
 #@end
 _guest_repo_remove2() {
 	local key="$VM_BAKE_HOST_KEY" name="${2##*/}" loc="$VM_BAKE_REPO_LOCAL" remote=""
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	remote="test -d '$loc/$name/.git' || { printf '# Error: no clone %s on the disk of %s\\n' '$loc/$name' '$1' >&2; exit 1; }; rm -rf '$loc/$name' && printf '# guest %s: clone %s removed from its disk\\n' '$1' '$loc/$name' >&2"
-	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$(id -un)@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
+	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
 }
 
 #@help _guest_repo_show1
@@ -1316,7 +1491,7 @@ _guest_repo_remove2() {
 #@end
 _guest_repo_show1() {
 	local key="$VM_BAKE_HOST_KEY" loc="$VM_BAKE_REPO_LOCAL" f="$VM_BAKE_BASE/guest/$1/repo" l="" n=0 remote=""
-	case "$key" in "~/"*) eval "key=~$(id -un)${key#\~}" ;; esac
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	emit_note "repositories of $1 (record)"
 	test -f "$f" && while IFS= read -r l; do
 		test -n "$l" || continue
@@ -1326,7 +1501,165 @@ _guest_repo_show1() {
 	test "$n" -gt 0 || emit_note "  (none)"
 	emit_note "clones on the disk of $1 under $loc (name  branch)"
 	remote='grep -H "" '"$loc"'/*/.git/HEAD 2>/dev/null | awk -F: '"'"'{ n = $1; sub("^'"$loc"'/", "", n); sub("/.git/HEAD$", "", n); b = $2; sub("^ref: refs/heads/", "", b); print sprintf("#   %-40s %s", n, b); c++ } END { if (!c) print "#   (none)" }'"'"' >&2'
-	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$(id -un)@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
+	printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
+}
+
+#@help ___guest_log_list1
+# @command guest log list <guest>
+# @summary The log sources of the guest with their origin, what 'guest log show' reads: the guest has a record; then 'guest log table'
+# @group   guest
+# @example vm-bake guest log list andalusia
+# @see     guest log show
+# @see     template log add
+#@end
+___guest_log_list1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest log table $(sq "$1")"
+}
+
+#@help _guest_log_table1
+# @command guest log table <guest>
+# @summary Display terminal: one line per log source of the guest -- origin, kind, name, value: the host's vm-bhyve.log of the guest (origin host), for the builder VM_BAKE_BUILDER names its pkg-install.log (origin builder), for a guest tagged 'os freebsd' /var/log/messages, /var/log/console.log, dmesg and /var/log/crash.log (origin tag; image log write makes the two files and the crash hook), for one tagged 'os windows' sshd.log under C:\ProgramData\ssh\logs, setup.log and seed.log under C:\ProgramData\vmbake\log and the System event log through Get-WinEvent (VM_BAKE_LOG_LINES events), then the log of every daemon line (origin daemon: /var/log/<name>.log, on Windows C:\ProgramData\vmbake\log\<name>.log), then the log lines of its image's template over the chain (origin the template)
+# @group   guest
+# @internal
+# @see     guest log list
+# @env     VM_BAKE_LOG_LINES  how many events of the System log a Windows guest shows
+# @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where the guest's vm-bhyve.log lies
+# @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_guest_log_table1() {
+	local img="" t="" cur="" chain="" p="" n=0 d="" tags=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	printf '# log sources of guest %s (origin  kind  name  value)\n' "$1"
+	printf '#   %-16s include vm-bhyve %s/%s/vm-bhyve.log\n' host "$VM_BAKE_GUEST_DIR" "$1"
+	test "$1" != "$VM_BAKE_BUILDER" || printf '#   %-16s include pkg-install /var/log/vm-bake/pkg-install.log\n' builder
+	tags=$(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	printf '%s\n' "$tags" | grep -qx 'os freebsd' && printf '#   %-16s %s\n' tag 'include messages /var/log/messages' tag 'include console /var/log/console.log' tag 'source dmesg dmesg' tag 'include crash /var/log/crash.log'
+	printf '%s\n' "$tags" | grep -qx 'os windows' && printf '#   %-16s %s\n' tag 'include sshd C:/ProgramData/ssh/logs/sshd.log' tag 'include setup C:/ProgramData/vmbake/log/setup.log' tag 'include seed C:/ProgramData/vmbake/log/seed.log' tag "source system Get-WinEvent -LogName System -MaxEvents $VM_BAKE_LOG_LINES | Format-Table -Wrap TimeCreated,Id,ProviderName,Message"
+	for d in $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }'); do
+		printf '%s\n' "$tags" | grep -qx 'os windows' && printf '#   %-16s include %s C:/ProgramData/vmbake/log/%s.log\n' daemon "$d" "$d" || printf '#   %-16s include %s /var/log/%s.log\n' daemon "$d" "$d"
+	done
+	awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -v '(none)' || true
+}
+
+#@help ___guest_log_show1
+# @command guest log show <guest> [<name>]
+# @summary Read the logs of the guest: one 'guest log show <guest> <name>' for every source 'guest log list' names, each under a line '# == <name> (<kind> <value>) =='. With <name> that source alone: the guest has a record and is running, the source is listed for it ('guest log listed'); then 'guest log read' -- the host's vm-bhyve.log read here, any other source over ssh into the guest
+# @group   guest
+# @example vm-bake guest log show andalusia
+# @example vm-bake guest log show andalusia bridge
+# @example vm-bake guest log show andalusia vm-bhyve
+# @see     guest log list
+# @see     template log add
+# @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+___guest_log_show1() {
+	local img="" t="" cur="" chain="" p="" n=0 names="" s=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	names="vm-bhyve $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os freebsd' && printf 'messages console dmesg crash') $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os windows' && printf 'sshd setup seed system') $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }' | tr '\n' ' ') $(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $2 }' | tr '\n' ' ')"
+	test "$1" != "$VM_BAKE_BUILDER" || names="$names pkg-install"
+	for s in $names; do
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest log show $(sq "$1") $(sq "$s")"
+	done
+}
+
+#@help ___guest_log_show2
+# @internal arity-2 sibling of 'guest log show' (guest log show <guest> <name>): the one that works -- record, running, the source listed, then 'guest log read' of that source
+#@end
+___guest_log_show2() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check running $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest log listed $(sq "$1") $(sq "$2")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest log read $(sq "$1") $(sq "$2")"
+}
+
+#@help __guest_log_listed2
+# @command guest log listed <guest> <name>
+# @summary A log source of that name is among the guest's ('guest log table'): a comment line, else an error line naming 'guest log list'
+# @group   guest
+# @internal
+# @see     guest log show
+# @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where the guest's vm-bhyve.log lies
+# @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+__guest_log_listed2() {
+	local img="" t="" cur="" chain="" p="" n=0 names=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	names="vm-bhyve $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os freebsd' && printf 'messages console dmesg crash') $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os windows' && printf 'sshd setup seed system') $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }' | tr '\n' ' ') $(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $2 }' | tr '\n' ' ')"
+	test "$1" != "$VM_BAKE_BUILDER" || names="$names pkg-install"
+	case " $names " in
+	*" $2 "*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1: log source $2 listed")" ;;
+	*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest $1: no log source $2 (guest log list $1 names them: $(printf '%s' "$names" | sed 's/  */ /g; s/ $//'))")" ;;
+	esac
+}
+
+#@help _guest_log_read2
+# @command guest log read <guest> <name>
+# @summary Act terminal (the invoking user): the last VM_BAKE_LOG_LINES lines of one log source of the guest under a line '# == <name> (<kind> <value>) ==' -- vm-bhyve is the host's vm-bhyve.log, read on the host without ssh; any other source over ssh into the guest (an include with tail, a source as the command; the builder's /var/log/vm-bake/pkg-install.log among them for the guest VM_BAKE_BUILDER names), errors (a log root alone may read) as lines under the header; a guest tagged 'os windows' gets the same in PowerShell (Write-Output, Get-Content -Tail), which its sshd runs as the shell
+# @group   guest
+# @internal
+# @see     guest log show
+# @env     VM_BAKE_LOG_LINES  how many lines of each included file
+# @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where the guest's vm-bhyve.log lies
+# @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+# @env     VM_BAKE_HOST_KEY  its private counterpart is the ssh identity
+# @env     VM_BAKE_SSH_PORT  the guest's sshd port
+# @env     VM_BAKE_GUEST_DOMAIN  the domain the guest's name lives in
+#@end
+_guest_log_read2() {
+	local key="$VM_BAKE_HOST_KEY" img="" t="" cur="" chain="" p="" n=0 d="" src="" remote="" tags="" ps="" dlog=/var/log
+	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	tags=$(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	printf '%s\n' "$tags" | grep -qx 'os freebsd' && src="include messages /var/log/messages
+include console /var/log/console.log
+source dmesg dmesg
+include crash /var/log/crash.log"
+	printf '%s\n' "$tags" | grep -qx 'os windows' && ps=1 && dlog=C:/ProgramData/vmbake/log && src="include sshd C:/ProgramData/ssh/logs/sshd.log
+include setup C:/ProgramData/vmbake/log/setup.log
+include seed C:/ProgramData/vmbake/log/seed.log
+source system Get-WinEvent -LogName System -MaxEvents $VM_BAKE_LOG_LINES | Format-Table -Wrap TimeCreated,Id,ProviderName,Message"
+	test "$1" != "$VM_BAKE_BUILDER" || src="${src:+$src
+}include pkg-install /var/log/vm-bake/pkg-install.log"
+	for d in $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }'); do src="${src:+$src
+}include $d $dlog/$d.log"; done
+	src="${src:+$src
+}$(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")"
+	test "$2" != vm-bhyve || printf '%s\n' "printf '# == vm-bhyve (include %s, host) ==\\n' '$VM_BAKE_GUEST_DIR/$1/vm-bhyve.log'; tail -n $VM_BAKE_LOG_LINES '$VM_BAKE_GUEST_DIR/$1/vm-bhyve.log' 2>&1"
+	remote=$(printf '%s\n' "$src" | awk -v n="$VM_BAKE_LOG_LINES" -v name="$2" -v ps="$ps" 'NF >= 3 && $2 == name { v = $0; sub(/^[^ ]+ +[^ ]+ +/, "", v); if (ps) { printf "Write-Output \047# == %s (%s %s) ==\047; ", $2, $1, v; if ($1 == "include") printf "Get-Content -Tail %s \047%s\047; ", n, v; else printf "%s; ", v } else { printf "printf \047# == %s (%s %s) ==\\n\047; ", $2, $1, v; if ($1 == "include") printf "tail -n %s \047%s\047 2>&1; ", n, v; else printf "%s 2>&1; ", v } }')
+	test -z "$remote" || printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
 }
 
 #@help _guest_fetched_write1
@@ -1368,7 +1701,7 @@ _guest_fetched_drop1() {
 ___guest_hostkey_ensure1() {
 	local k=""
 	IFS= read -r k 2>/dev/null < "$VM_BAKE_BASE/guest/$1/hostkey" || k=""
-	if test -n "$k" && test -e "$VM_BAKE_BASE/hostkey/$k/key"; then
+	if test -n "$k" && test -e "$VM_BAKE_BASE/hostkey/$k/key.pub"; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1 carries the hostkey $k")"
 		return 0
 	fi
@@ -1376,7 +1709,7 @@ ___guest_hostkey_ensure1() {
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest $1: its record names the hostkey $k, which is not kept (hostkey list; hostkey add $k <path>, or guest hostkey use $1 <hostkey>)")"
 		return 0
 	fi
-	test -e "$VM_BAKE_BASE/hostkey/$1/key" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey create $(sq "$1")"
+	test -e "$VM_BAKE_BASE/hostkey/$1/key.pub" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey create $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest hostkey use $(sq "$1") $(sq "$1")"
 }
 
@@ -1472,11 +1805,11 @@ _guest_hostkey_write1() {
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r hk 2>/dev/null < "$VM_BAKE_BASE/guest/$1/hostkey" || hk=""
 	test -n "$hk" || { generate_error "guest hostkey write: the guest $1 carries no ssh host key (guest hostkey use $1 <hostkey>)"; return 0; }
-	k="$VM_BAKE_BASE/hostkey/$hk/key"
-	test -f "$k" || { generate_error "guest hostkey write: the guest $1 carries the hostkey $hk, which is not kept (hostkey list)"; return 0; }
+	k="$(secret_dir)/hostkey/$hk/key" kp="$VM_BAKE_BASE/hostkey/$hk/key.pub"
+	test -f "$k" || { generate_error "guest hostkey write: the guest $1 carries the hostkey $hk, whose private half is not in $(secret_dir) (hostkey list)"; return 0; }
 	printf '%s\n' "md=\$(mdconfig -a -t vnode -f '$disk') || exit 1"
 	printf '%s\n' "mkdir -p '$mnt' && mount -t ufs '/dev/gpt/$img-root' '$mnt' || { mdconfig -d -u \"\${md#md}\"; exit 1; }"
-	printf '%s\n' "install -m 600 -o root -g wheel '$k' '$mnt/etc/ssh/ssh_host_ed25519_key' && install -m 644 -o root -g wheel '$k.pub' '$mnt/etc/ssh/ssh_host_ed25519_key.pub' || { umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
+	printf '%s\n' "install -m 600 -o root -g wheel '$k' '$mnt/etc/ssh/ssh_host_ed25519_key' && install -m 644 -o root -g wheel '$kp' '$mnt/etc/ssh/ssh_host_ed25519_key.pub' || { umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
 	printf '%s\n' "umount '$mnt' && rmdir '$mnt' && mdconfig -d -u \"\${md#md}\" || exit 1"
 	printf '%s\n' "printf '# guest %s: the hostkey %s installed\\n' '$1' $(sq "$hk") >&2"
 }
@@ -1571,12 +1904,12 @@ _guest_dataset_destroy1() {
 # @env     VM_BAKE_VIEW_SLOT  the PCI slot of the 9p device the share rides on
 # @env     VM_BAKE_SSH_PORT  the port sshd listens on in the guest
 # @env     VM_BAKE_GUEST_DOMAIN  the domain the guest's name lives in
-# @env     VM_BAKE_GUEST_GATEWAY  gateway and resolver of the guests
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _guest_show1() {
-	local d="$VM_BAKE_BASE/guest/$1" img="" t="" cur="" chain="" p="" n=0 a="" res="" f="" dir="$VM_BAKE_VIEW_DIR" view=no addr=- created=- key=- hk=-
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	local d="$VM_BAKE_BASE/guest/$1" img="" t="" cur="" chain="" p="" n=0 a="" res="" f="" dir="$VM_BAKE_VIEW_DIR" view=no addr=- created=- key=- hk=- sw="" gw=""
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	IFS= read -r img 2>/dev/null < "$d/image" || img=-
 	IFS= read -r addr 2>/dev/null < "$d/address" || addr=-
 	IFS= read -r created 2>/dev/null < "$d/created" || created=-
@@ -1589,11 +1922,13 @@ _guest_show1() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || gw="(no record)"
 	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/resource" && IFS= read -r res < "$VM_BAKE_BASE/template/$a/resource"; done
 	awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'files view' && view=yes
 	printf '# guest %s (the records of %s, read %s)\n' "$1" "$(hostname)" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 	printf '#   image     %s\n#   template  %s\n#   chain     %s\n' "$img" "$t" "empty > $(printf '%s' "$chain" | tr ' ' '>' | sed 's/>/ > /g')"
-	printf '#   address   %s (gateway and resolver %s, name %s.%s)\n' "$addr" "$VM_BAKE_GUEST_GATEWAY" "$1" "$VM_BAKE_GUEST_DOMAIN"
+	printf '#   address   %s (gateway and resolver %s, name %s.%s)\n#   switch    %s (%s)\n' "$addr" "${gw%/*}" "$1" "$VM_BAKE_GUEST_DOMAIN" "$sw" "$(IFS= read -r b 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/bridge" && printf 'bridge %s, %s' "$b" "$gw" || printf 'switch add %s <bridge> <gateway/prefix>' "$sw")"
 	printf '#   resource  %s (cpu memory disk)\n#   sshd      port %s, keys only, /etc/ssh/authorized_keys/<user>\n' "${res:--}" "$VM_BAKE_SSH_PORT"
 	printf '#   hostkey   %s (%s)\n#   created   %s\n' "$hk" "$key" "$created"
 	printf '#   view      %s\n' "$(test "$view" = no && printf 'none (the home lies on the disk of the guest)' || printf '%s on the host, mounted as the home over p9fs (slot %s, share home)' "$dir/$1" "$VM_BAKE_VIEW_SLOT")"
@@ -1615,7 +1950,7 @@ _guest_show1() {
 #@end
 ___guest_report1() {
 	local img="" t="" cur="" chain="" p="" n=0 dir="$VM_BAKE_VIEW_DIR" view=no
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -1632,7 +1967,7 @@ ___guest_report1() {
 
 #@help _guest_report_place1
 # @command guest report place <guest>
-# @summary Act terminal (the invoking user, the view is theirs): .vm-bake made in the view where it is missing, the rendered .tmp/report.<guest> moved there as GUEST.txt (0644) and the lines counted; nothing rendered is an error
+# @summary Act terminal (the invoking user, the view is theirs): .vm-bake made in the view where it is missing, the rendered .tmp/report.<guest> copied there as GUEST.txt (install, 0644, the invoking user's -- the rendering is the batch's file, root's under VM_BAKE_OWNER, so it is copied and removed, never chmodded: 19.11.) and the lines counted; nothing rendered is an error
 # @group   guest
 # @internal
 # @see     guest report
@@ -1640,11 +1975,11 @@ ___guest_report1() {
 #@end
 _guest_report_place1() {
 	local dir="$VM_BAKE_VIEW_DIR" f=""
-	case "$dir" in "~/"*) eval "dir=~$(id -un)${dir#\~}" ;; esac
+	case "$dir" in "~/"*) eval "dir=~$VM_BAKE_OWNER${dir#\~}" ;; esac
 	f="$dir/$1/.vm-bake/GUEST.txt" tmp="$VM_BAKE_BASE/.tmp/report.$1"
 	printf '%s\n' "test -s '$tmp' || { printf '# Error: no report rendered (%s)\\n' '$tmp' >&2; exit 1; }"
 	printf '%s\n' "test -d '${f%/*}' || install -d -m 755 '${f%/*}' || exit 1"
-	printf '%s\n' "chmod 0644 '$tmp' && mv -f '$tmp' '$f' || exit 1"
+	printf '%s\n' "install -m 0644 '$tmp' '$f' && rm -f '$tmp' || exit 1"
 	printf '%s\n' "printf '# guest %s: %s lines in %s\\n' '$1' \"\$(grep -c . '$f')\" '$f' >&2"
 }
 
@@ -1769,72 +2104,94 @@ _guest_record_place4() {
 
 #@help _guest_seed_write_cloud_init1
 # @command guest seed write cloud-init <guest>
-# @summary Act terminal: the guest's NoCloud seed VM_BAKE_GUEST_DIR/<guest>/seed.iso (makefs cd9660, label cidata) -- meta-data with instance-id and local-hostname <guest>; network-config (version 2) with the guest's address from its record on the interface of the MAC 'guest conf write' gives it (58:9c:fc and the last three octets of the address), gateway and resolver VM_BAKE_GUEST_GATEWAY; user-data with no users of its own (users: [] keeps cloud-init from creating the distribution's default user; the bake's users and keys are on the disk) and the ssh host key the guest carries (the binding of its record, read at generation time; the key file is read when the act runs, never emitted) -- a new instance-id makes cloud-init apply hostname, network and host key at the guest's first start. 'guest conf write' hangs the seed on the guest as disk1
+# @summary Act terminal: the guest's NoCloud seed VM_BAKE_GUEST_DIR/<guest>/seed.iso (makefs cd9660, label cidata) -- meta-data with instance-id and local-hostname <guest>; network-config (version 2) with the guest's address from its record on the interface of the MAC 'guest conf write' gives it (58:9c:fc and the last three octets of the address), gateway and resolver from the record of the template's switch; user-data with no users of its own (users: [] keeps cloud-init from creating the distribution's default user; the bake's users and keys are on the disk) and the ssh host key the guest carries (the binding of its record, read at generation time; the key file is read when the act runs, never emitted) -- a new instance-id makes cloud-init apply hostname, network and host key at the guest's first start. 'guest conf write' hangs the seed on the guest as disk1
 # @group   guest
 # @internal
 # @see     guest disk write
 # @see     guest conf write
 # @see     guest hostkey write
 # @env     VM_BAKE_GUEST_DIR  the guests' directory
-# @env     VM_BAKE_GUEST_GATEWAY  the host's address on the bridge: gateway and resolver of the guests
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _guest_seed_write_cloud_init1() {
-	local dir="$VM_BAKE_GUEST_DIR/$1" addr="" mac="" hk="" k=""
+	local dir="$VM_BAKE_GUEST_DIR/$1" addr="" mac="" hk="" k="" img="" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "guest seed write cloud-init: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	IFS= read -r addr 2>/dev/null < "$VM_BAKE_BASE/guest/$1/address" || addr=""
 	IFS= read -r hk 2>/dev/null < "$VM_BAKE_BASE/guest/$1/hostkey" || hk=""
 	test -n "$hk" || { generate_error "guest seed write: the guest $1 carries no ssh host key (guest hostkey use $1 <hostkey>)"; return 0; }
-	k="$VM_BAKE_BASE/hostkey/$hk/key"
-	test -f "$k" || { generate_error "guest seed write: the guest $1 carries the hostkey $hk, which is not kept (hostkey list)"; return 0; }
-	mac=$(printf '%s' "${addr%/*}" | awk -F. '{ printf "58:9c:fc:%02x:%02x:%02x", $2, $3, $4 }')
+	k="$(secret_dir)/hostkey/$hk/key" kp="$VM_BAKE_BASE/hostkey/$hk/key.pub"
+	test -f "$k" || { generate_error "guest seed write: the guest $1 carries the hostkey $hk, whose private half is not in $(secret_dir) (hostkey list)"; return 0; }
+	mac=$(guest_mac "$addr")
 	printf '%s\n' "install -d -m 700 '$dir/seed' || exit 1"
 	printf '%s\n' "cat > '$dir/seed/meta-data' <<'EOF_META'"
 	printf '%s\n' "instance-id: $1" "local-hostname: $1"
 	printf '%s\n' "EOF_META"
 	printf '%s\n' "cat > '$dir/seed/network-config' <<'EOF_NET'"
-	printf '%s\n' "version: 2" "ethernets:" "  net0:" "    match:" "      macaddress: '$mac'" "    set-name: net0" "    dhcp4: false" "    addresses:" "      - $addr" "    routes:" "      - to: default" "        via: $VM_BAKE_GUEST_GATEWAY" "    nameservers:" "      addresses:" "        - $VM_BAKE_GUEST_GATEWAY"
+	printf '%s\n' "version: 2" "ethernets:" "  net0:" "    match:" "      macaddress: '$mac'" "    set-name: net0" "    dhcp4: false" "    addresses:" "      - $addr" "    routes:" "      - to: default" "        via: $gw" "    nameservers:" "      addresses:" "        - $gw"
 	printf '%s\n' "EOF_NET"
 	printf '%s\n' "cat > '$dir/seed/user-data' <<'EOF_USER'"
 	printf '%s\n' "#cloud-config" "users: []" "ssh_keys:" "  ed25519_private: |"
 	printf '%s\n' "EOF_USER"
-	printf '%s\n' "{ sed 's/^/    /' '$k'; printf '  ed25519_public: '; cat '$k.pub'; } >> '$dir/seed/user-data' || exit 1"
+	printf '%s\n' "{ sed 's/^/    /' '$k'; printf '  ed25519_public: '; cat '$kp'; } >> '$dir/seed/user-data' || exit 1"
 	printf '%s\n' "chmod 600 '$dir/seed/user-data' && rm -f '$dir/seed.iso' && makefs -t cd9660 -o rockridge -o label=cidata '$dir/seed.iso' '$dir/seed' && chmod 600 '$dir/seed.iso' || exit 1"
-	printf '%s\n' "printf '# guest %s: seed.iso -- %s on %s, gateway %s, hostkey %s\\n' '$1' '$addr' '$mac' '$VM_BAKE_GUEST_GATEWAY' $(sq "$hk") >&2"
+	printf '%s\n' "printf '# guest %s: seed.iso -- %s on %s, gateway %s, hostkey %s\\n' '$1' '$addr' '$mac' '$gw' $(sq "$hk") >&2"
 }
 
 #@help _guest_seed_write_autoinstall1
 # @command guest seed write autoinstall <guest>
-# @summary Act terminal: the guest's seed VM_BAKE_GUEST_DIR/<guest>/seed.iso for an OpenBSD or an Alpine image (makefs cd9660, label vmbakeseed) -- the marker vm-bake-seed, myname <guest>.VM_BAKE_GUEST_DOMAIN, address and netmask from the guest's record, mygate and resolv.conf from VM_BAKE_GUEST_GATEWAY, and the ssh host key the guest carries (the binding of its record, read at generation time; the key files are copied when the act runs, never emitted). The image's /etc/hostname.vio0 runs /usr/local/libexec/vm-bake-seed (image site write), which applies the seed at every boot before sshd starts. 'guest conf write' hangs the seed on the guest as disk1
+# @summary Act terminal: the guest's seed VM_BAKE_GUEST_DIR/<guest>/seed.iso for an OpenBSD or an Alpine image (makefs cd9660, label vmbakeseed) -- the marker vm-bake-seed, myname <guest>.VM_BAKE_GUEST_DOMAIN, address and netmask from the guest's record, mygate and resolv.conf from the record of the template's switch, and the ssh host key the guest carries (the binding of its record, read at generation time; the key files are copied when the act runs, never emitted). The image's /etc/hostname.vio0 runs /usr/local/libexec/vm-bake-seed (image site write), which applies the seed at every boot before sshd starts. 'guest conf write' hangs the seed on the guest as disk1
 # @group   guest
 # @internal
 # @see     guest disk write
 # @see     guest conf write
 # @see     image site write
 # @env     VM_BAKE_GUEST_DIR  the guests' directory
-# @env     VM_BAKE_GUEST_GATEWAY  the host's address on the bridge: gateway and resolver of the guests
+# @env     VM_BAKE_GUEST_SWITCH  the switch of a template without a net line
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 # @env     VM_BAKE_GUEST_DOMAIN  the domain the guest names live in
 #@end
 _guest_seed_write_autoinstall1() {
-	local dir="$VM_BAKE_GUEST_DIR/$1" addr="" mask="" hk="" k=""
+	local dir="$VM_BAKE_GUEST_DIR/$1" addr="" mask="" hk="" k="" img="" t="" cur="" chain="" p="" n=0 sw="" gw=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	sw=$(awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$1 == "net" { s = $2 } END { print s }'); sw=${sw:-$VM_BAKE_GUEST_SWITCH}
+	IFS= read -r gw 2>/dev/null < "$VM_BAKE_BASE/switch/$sw/gateway" || { generate_error "guest seed write autoinstall: the switch $sw of the template $t has no record (switch add $sw <bridge> <gateway/prefix>, or switch list)"; return 0; }; gw=${gw%/*}
 	IFS= read -r addr 2>/dev/null < "$VM_BAKE_BASE/guest/$1/address" || addr=""
 	IFS= read -r hk 2>/dev/null < "$VM_BAKE_BASE/guest/$1/hostkey" || hk=""
 	test -n "$hk" || { generate_error "guest seed write: the guest $1 carries no ssh host key (guest hostkey use $1 <hostkey>)"; return 0; }
-	k="$VM_BAKE_BASE/hostkey/$hk/key"
-	test -f "$k" || { generate_error "guest seed write: the guest $1 carries the hostkey $hk, which is not kept (hostkey list)"; return 0; }
+	k="$(secret_dir)/hostkey/$hk/key" kp="$VM_BAKE_BASE/hostkey/$hk/key.pub"
+	test -f "$k" || { generate_error "guest seed write: the guest $1 carries the hostkey $hk, whose private half is not in $(secret_dir) (hostkey list)"; return 0; }
 	mask=$(printf '%s\n' "${addr#*/}" | awk '{ m = $1 ? 4294967296 - 2 ^ (32 - $1) : 0; printf "%d.%d.%d.%d", int(m / 16777216) % 256, int(m / 65536) % 256, int(m / 256) % 256, m % 256 }')
 	printf '%s\n' "install -d -m 700 '$dir/seed' && : > '$dir/seed/vm-bake-seed' || exit 1"
 	printf '%s\n' "printf '%s\\n' '$1.$VM_BAKE_GUEST_DOMAIN' > '$dir/seed/myname'"
 	printf '%s\n' "printf '%s\\n' '${addr%/*}' > '$dir/seed/address'"
 	printf '%s\n' "printf '%s\\n' '$mask' > '$dir/seed/netmask'"
-	printf '%s\n' "printf '%s\\n' '$VM_BAKE_GUEST_GATEWAY' > '$dir/seed/mygate'"
-	printf '%s\n' "printf '%s\\n' 'search $VM_BAKE_GUEST_DOMAIN' 'nameserver $VM_BAKE_GUEST_GATEWAY' 'lookup file bind' > '$dir/seed/resolv.conf'"
-	printf '%s\n' "cp '$k' '$dir/seed/ssh_host_ed25519_key' && cp '$k.pub' '$dir/seed/ssh_host_ed25519_key.pub' && chmod 600 '$dir/seed/ssh_host_ed25519_key' || exit 1"
+	printf '%s\n' "printf '%s\\n' '$gw' > '$dir/seed/mygate'"
+	printf '%s\n' "printf '%s\\n' 'search $VM_BAKE_GUEST_DOMAIN' 'nameserver $gw' 'lookup file bind' > '$dir/seed/resolv.conf'"
+	printf '%s\n' "cp '$k' '$dir/seed/ssh_host_ed25519_key' && cp '$kp' '$dir/seed/ssh_host_ed25519_key.pub' && chmod 600 '$dir/seed/ssh_host_ed25519_key' || exit 1"
 	printf '%s\n' "rm -f '$dir/seed.iso' && makefs -t cd9660 -o rockridge -o label=vmbakeseed '$dir/seed.iso' '$dir/seed' && chmod 600 '$dir/seed.iso' || exit 1"
-	printf '%s\n' "printf '# guest %s: seed.iso -- %s netmask %s, gateway %s, hostkey %s\\n' '$1' '${addr%/*}' '$mask' '$VM_BAKE_GUEST_GATEWAY' $(sq "$hk") >&2"
+	printf '%s\n' "printf '# guest %s: seed.iso -- %s netmask %s, gateway %s, hostkey %s\\n' '$1' '${addr%/*}' '$mask' '$gw' $(sq "$hk") >&2"
 }
 
 #@help __guest_disk_write1
 # @command guest disk write <guest>
-# @summary What the host writes into a new guest before its first start, by the bake of its image's template (read at generation time; no bake record is chroot): rewrite to 'guest disk write chroot <guest>' (the FreeBSD disk mounted: network, home paths, host key), 'guest disk write cloud-init <guest>' or 'guest disk write autoinstall <guest>' or 'guest disk write apkovl <guest>' (never mounted on the host: a seed of its own with network, hostname and host key; the home paths stay with the view)
+# @summary What the host writes into a new guest before its first start, by the bake of its image's template (read at generation time; no bake record is chroot): rewrite to 'guest disk write chroot <guest>' (the FreeBSD disk mounted: network, home paths, host key), 'guest disk write cloud-init <guest>' or 'guest disk write autoinstall <guest>' or 'guest disk write apkovl <guest>' (never mounted on the host: a seed of its own with network, hostname and host key; the home paths stay with the view) or 'guest disk write unattend <guest>' (the seed a Windows guest reads: guest seed write unattend)
 # @group   guest
 # @internal
 # @see     guest make
@@ -1896,10 +2253,10 @@ __guest_disk_write_apkovl1() {
 }
 
 #@help __guest_disk_write2
-# @internal dispatch fallback of 'guest disk write <bake> <guest>' for a bake that is neither chroot, cloud-init, autoinstall nor apkovl: an error line
+# @internal dispatch fallback of 'guest disk write <bake> <guest>' for a bake that is none of chroot, cloud-init, autoinstall, apkovl and unattend: an error line
 #@end
 __guest_disk_write2() {
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest disk write: the image of $2 was baked by $1, which has no disk write (chroot | cloud-init | autoinstall | apkovl)")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest disk write: the image of $2 was baked by $1, which has no disk write (chroot | cloud-init | autoinstall | apkovl | unattend)")"
 }
 
 #@help __guest_check_data1
@@ -2017,7 +2374,7 @@ _guest_data_conf_write1() {
 
 #@help _guest_data_write1
 # @command guest data write <guest>
-# @summary Act terminal (root): the clone's disk0.img attached as md and its root mounted by the image's label, then every data disk of the image's template (read at generation time) made ready -- a zvol without a filesystem gets UFS (soft updates, trim, the name as its label) and the content of the image's /<name> as its first content (for home: the users with their keys); one with a filesystem is grown to its volume when the volume grew (growfs, unmounted), else kept as it is; the clone's fstab mounts /dev/ufs/<name> on /<name>. No data line is a note
+# @summary Act terminal (root): the clone's disk0.img attached as md and its root mounted by the image's label, then every data disk of the image's template (read at generation time) made ready -- a zvol without a filesystem gets UFS (soft updates, trim, the name as its label) and the content of the image's /<name> as its first content (for home: the users with their keys; an image without /<name> gets the directory as root:wheel 755, whatever the umask of the root shell, so the services of the guest can enter the disk); one with a filesystem is grown to its volume when the volume grew (growfs, unmounted), else kept as it is; the clone's fstab mounts /dev/ufs/<name> on /<name>. No data line is a note
 # @group   guest
 # @internal
 # @see     guest disk write chroot
@@ -2046,10 +2403,11 @@ _guest_data_write1() {
 	printf '%s\n' "$lines" | while IFS= read -r line; do
 		name=${line%% *}
 		printf '%s\n' "dev=\"/dev/zvol/\$parent/$1/$name\""
+		printf '%s\n' "test -d '$mnt/$name' || install -d -m 755 -o root -g wheel '$mnt/$name' || { umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
 		printf '%s\n' "if test -z \"\$(fstyp \"\$dev\" 2>/dev/null)\"; then"
-		printf '%s\n' "	newfs -U -t -L '$name' \"\$dev\" > /dev/null && mkdir -p '$mnt/$name' && mount -t ufs \"\$dev\" '$dmnt' && cp -Rp '$mnt/$name/.' '$dmnt/' && umount '$dmnt' || { umount '$dmnt' 2>/dev/null; umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
+		printf '%s\n' "	newfs -U -t -L '$name' \"\$dev\" > /dev/null && mount -t ufs \"\$dev\" '$dmnt' && cp -Rp '$mnt/$name/.' '$dmnt/' && umount '$dmnt' || { umount '$dmnt' 2>/dev/null; umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
 		printf '%s\n' "	printf '# guest %s: data disk %s: new UFS, first content from the image\\n' '$1' '$name' >&2"
-		printf '%s\n' "elif test \"\$(dumpfs \"\$dev\" | awk '/^ncg /{ n = \$4 } /^fsize /{ f = \$2 } END { print n * f }')\" -lt \$((\$(diskinfo \"\$dev\" | awk '{ print \$3 }') / 100 * 99)); then"
+		printf '%s\n' "elif test \"\$(dumpfs \"\$dev\" | awk '\$1 == \"ncg\" { n = \$4 } \$1 == \"fsize\" { f = \$2 } END { print n * f }')\" -lt \$((\$(diskinfo \"\$dev\" | awk '{ print \$3 }') / 100 * 99)); then"
 		printf '%s\n' "	growfs -y \"\$dev\" > /dev/null || { umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
 		printf '%s\n' "	printf '# guest %s: data disk %s grown to its volume\\n' '$1' '$name' >&2"
 		printf '%s\n' "else"
@@ -2106,4 +2464,172 @@ _guest_data_show1() {
 	printf '%s\n' "parent=\$(zfs list -H -o name '$VM_BAKE_DIR/data' 2>/dev/null) || { printf '# guest %s: no data datasets at all\\n' '$1' >&2; exit 0; }"
 	printf '%s\n' "zfs list -H -o name \"\$parent/$1\" > /dev/null 2>&1 || { printf '# guest %s: no data disk\\n' '$1' >&2; exit 0; }"
 	printf '%s\n' "zfs list -r -t volume,snapshot -o name,volsize,used,enk-ode:backup \"\$parent/$1\" | sed 's/^/# /'"
+}
+
+#@help __guest_check_shares1
+# @command guest check shares <guest>
+# @summary The share lines of the image's template (read at generation time over the chain, '<name> <source> <path>') can be carried by this guest: the template says 'service files view' and the image was baked the chroot way (the mount points lie in the view, the fstab is the clone's), there are at most seven (the functions 1 to 7 beside the view on VM_BAKE_VIEW_SLOT), no name and no path is listed twice, no path lies in a home line or in VM_BAKE_REPO_LOCAL (a mount point is made in the view, not in an overlay), every source is a directory of the host -- a comment line naming the shares, else an error line
+# @group   guest
+# @internal
+# @see     guest start
+# @see     guest share conf write
+# @see     guest share write
+# @see     template share add
+# @env     VM_BAKE_REPO_LOCAL  the clones' directory under the guest's home
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+__guest_check_shares1() {
+	local img="" t="" cur="" chain="" p="" n=0 a="" bake="" lines="" names="" dup="" view=no homes="" bad="" missing="" l="" src="" path="" h="" oifs=""
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	for a in $chain; do test -f "$VM_BAKE_BASE/template/$a/bake" && IFS= read -r bake < "$VM_BAKE_BASE/template/$a/bake"; done
+	awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'files view' && view=yes
+	lines=$(awk -v base="$VM_BAKE_BASE" -v family=share -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	homes="$VM_BAKE_REPO_LOCAL $(awk -v base="$VM_BAKE_BASE" -v family=home -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -v '^copy ' | cut -d' ' -f1 | tr '\n' ' ')"
+	names=$(printf '%s\n' "$lines" | awk 'NF { print $1 }' | tr '\n' ' ' | sed 's/ $//')
+	dup=$(printf '%s\n' "$lines" | awk 'NF && (seen[$1]++ == 1 || path[$3]++ == 1) { printf " %s", $1 }')
+	oifs=$IFS; IFS='
+'
+	for l in $lines; do
+		IFS=$oifs; src=${l#* }; src=${src%% *}; path=${l##* }
+		test -d "$src" || missing="$missing $src"
+		for h in $homes; do case "$path/" in "$h"/*) bad="$bad $path" ;; esac; done
+	done; IFS=$oifs
+	if test -z "$lines"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1: no share in the template $t")"
+	elif test "$view" = no || test "${bake:-chroot}" != chroot; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest start: the template $t lists shares ($names), and a share needs the view (template service add $t files view) and the chroot way, this one is baked the ${bake:-chroot} way -- or template share mask")"
+	elif test "$(printf '%s\n' "$lines" | grep -c .)" -gt 7; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest start: the template $t lists more than seven shares ($names), and the slot of the view has seven functions beside it")"
+	elif test -n "$dup"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest start: a share name or a share path is listed twice in $t:$dup (template share drop)")"
+	elif test -n "$bad"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest start: a share is mounted in the view itself, these paths lie in a home line or in $VM_BAKE_REPO_LOCAL:$bad")"
+	elif test -n "$missing"; then
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest start: a share is a directory of the host, these are none:$missing")"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1: shares $names, read-only, each a 9p device of its own")"
+	fi
+}
+
+#@help _guest_share_conf_write1
+# @command guest share conf write <guest>
+# @summary Act terminal (the invoking user: the configuration is theirs): the shares of the image's template (read at generation time) written into the bhyve_options of the guest's vm-bhyve configuration -- the shares of an earlier start taken out first, then one virtio-9p device per line on the functions 1 onward of VM_BAKE_VIEW_SLOT, '<name>=<source>,ro': bhyve itself refuses every write, whatever the guest mounts. Run at every 'guest start', so a line added or dropped costs a stop and a start. A template without a view is a note
+# @group   guest
+# @internal
+# @see     guest start
+# @see     guest check shares
+# @see     guest share write
+# @see     guest conf write
+# @env     VM_BAKE_GUEST_DIR  the guests' directory, <guest>/<guest>.conf in it
+# @env     VM_BAKE_VIEW_SLOT  the PCI slot of the view, whose further functions carry the shares
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_guest_share_conf_write1() {
+	local conf="$VM_BAKE_GUEST_DIR/$1/$1.conf" img="" t="" cur="" chain="" p="" n=0 lines="" line="" name="" src="" i=1
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	awk -v base="$VM_BAKE_BASE" -v family=service -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'files view' || { emit_note "guest $1: no view in the template $t, no share in its configuration"; return 0; }
+	lines=$(awk -v base="$VM_BAKE_BASE" -v family=share -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	printf '%s\n' "grep -q '^bhyve_options=' '$conf' || { printf '# Error: no bhyve_options in %s -- the view of guest %s is not in its configuration (guest make)\\n' '$conf' '$1' >&2; exit 1; }"
+	printf '%s\n' "sed -i '' -e '/^bhyve_options=/s/ -s $VM_BAKE_VIEW_SLOT:[1-7],virtio-9p,[^ \"]*//g' '$conf' || exit 1"
+	test -n "$lines" || { emit_note "guest $1: no share in the template $t, the configuration carries the view alone"; return 0; }
+	printf '%s\n' "$lines" | while IFS= read -r line; do
+		name=${line%% *}; src=${line#* }; src=${src%% *}
+		printf '%s\n' "sed -i '' -e '/^bhyve_options=/s|\"\$| -s $VM_BAKE_VIEW_SLOT:$i,virtio-9p,$name=$src,ro\"|' '$conf' || exit 1"
+		i=$((i + 1))
+	done
+	printf '%s\n' "printf '# guest %s: %s shares in %s, read-only, slot %s functions 1 onward\\n' '$1' '$(printf '%s\n' "$lines" | grep -c .)' '$conf' '$VM_BAKE_VIEW_SLOT' >&2"
+}
+
+#@help _guest_share_write1
+# @command guest share write <guest>
+# @summary Act terminal (root): the shares of the image's template (read at generation time) made mountable in the stopped guest -- the mount point of every line made in the view, owned by the view's owner with its parents; the clone's disk0.img attached as md and its root mounted by the image's label, every p9fs line of its fstab but the home taken out and one line per share written, '<name> /home/<user>/<path> p9fs ro,failok' (failok: a share that does not come does not stop the boot); the lines kept beside the clone as <guest>/share, and a start whose lines equal that record leaves the disk alone -- a note
+# @group   guest
+# @internal
+# @see     guest start
+# @see     guest check shares
+# @see     guest share conf write
+# @see     template share add
+# @env     VM_BAKE_GUEST_DIR  the guests' directory, <guest>/share the lines the clone's fstab carries
+# @env     VM_BAKE_VIEW_DIR  the views' directory, the mount points made in <guest> there
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_guest_share_write1() {
+	local name="$1" dir="$VM_BAKE_VIEW_DIR" home="" img="" t="" cur="" chain="" p="" n=0 lines="" line="" path="" u="" g="" gu="" parents="" disk="$VM_BAKE_GUEST_DIR/$1/disk0.img" mnt="$VM_BAKE_GUEST_DIR/$1/mnt" rec="$VM_BAKE_GUEST_DIR/$1/share" cnt=0
+	eval "home=~$VM_BAKE_OWNER"
+	case "$dir" in "~/"*) dir="$home${dir#\~}" ;; esac
+	u=$VM_BAKE_OWNER; g=$(id -gn "$VM_BAKE_OWNER")
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	lines=$(awk -v base="$VM_BAKE_BASE" -v family=share -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	cnt=$(printf '%s\n' "$lines" | grep -c . || true)
+	test "$lines" != "$(cat "$rec" 2>/dev/null)" || { emit_note "guest $1: the fstab of its clone carries the shares of the template $t already ($cnt), the disk is left alone"; return 0; }
+	gu=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '$2 == "host" { print $1; exit }')
+	printf '%s\n' "md=\$(mdconfig -a -t vnode -f '$disk') || exit 1"
+	printf '%s\n' "mkdir -p '$mnt' && mount -t ufs '/dev/gpt/$img-root' '$mnt' || { mdconfig -d -u \"\${md#md}\"; exit 1; }"
+	printf '%s\n' "awk '!(\$3 == \"p9fs\" && \$1 != \"home\")' '$mnt/etc/fstab' > '$mnt/etc/fstab.share' && cat '$mnt/etc/fstab.share' > '$mnt/etc/fstab' && rm '$mnt/etc/fstab.share' || { umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
+	printf '%s\n' "$lines" | while IFS= read -r line; do
+		test -n "$line" || continue
+		path=${line##* }; parents=""; p=$path
+		while case "$p" in */*) ;; *) false ;; esac; do p=${p%/*}; parents="'$dir/$name/$p' $parents"; done
+		printf '%s\n' "install -d -o $(sq "$u") -g $(sq "$g") -m 755 $parents'$dir/$name/$path' && printf '%s\\t%s\\tp9fs\\tro,failok\\t0 0\\n' '${line%% *}' '/home/$gu/$path' >> '$mnt/etc/fstab' || { umount '$mnt'; mdconfig -d -u \"\${md#md}\"; exit 1; }"
+	done
+	printf '%s\n' "umount '$mnt' && rmdir '$mnt' && mdconfig -d -u \"\${md#md}\" || exit 1"
+	printf '%s\n' "cat > '$rec' <<'EOF_SHARE'" "$lines" "EOF_SHARE"
+	printf '%s\n' "printf '# guest %s: %s shares in the fstab of its clone, their mount points in the view\\n' '$name' '$cnt' >&2"
+}
+
+#@help ___guest_app_list1
+# @command guest app list <guest>
+# @summary The applications the guest offers to the host, each with its origin: the guest has a record; then 'guest app table' -- the lines of the family app of the template behind its image, resolved over the chain. One line per application: origin, name, protocol and, where there is one, the program. 'session create app <guest> <name>' prints the client script of each
+# @group   guest
+# @example vm-bake guest app list dalmatia
+# @see     session create app
+# @see     template app add
+# @see     guest show
+#@end
+___guest_app_list1() {
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest app table $(sq "$1")"
+}
+
+#@help _guest_app_table1
+# @command guest app table <guest>
+# @summary Display terminal: a head line, then one line per application of the guest -- origin, name, protocol, program -- read over the chain of the template behind its image; '(none)' when the chain lists no application
+# @group   guest
+# @internal
+# @see     guest app list
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_guest_app_table1() {
+	local img="" t="" cur="" chain="" p="" n=0
+	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	printf '# applications of guest %s (origin  name  protocol  program)\n' "$1"
+	awk -v base="$VM_BAKE_BASE" -v family=app -v chain="empty${chain:+ $chain}" -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk"
 }

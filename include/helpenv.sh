@@ -9,24 +9,26 @@
 # getenv shows line 1, help env shows value and documentation through the
 # same cascade (env_resolve_file), so the two can never drift.
 
-#@help _help_env0
+#@help ___help_env0
 # @command help env [<name> [<location>]]
-# @summary Text terminal: the documented variables (templates, and the copies under .env); show one with 'help env <name>' -- the name resolves literal, then VM_BAKE_<name>, then VM_BAKE_INTERPRETER_<name>
+# @summary Without a name: the ways to go on, as notes -- 'help env <name>' for one variable, 'printenv' for the list of all with their values, 'help environment' for the layers and the pins, 'help intp <function>' for a function's pin. With a name: the variable's source, value and documentation -- the name resolves literal, then VM_BAKE_<name>, then VM_BAKE_INTERPRETER_<name>
 # @group   configuration
 # @param   name      variable name (full, or short for VM_BAKE_ / VM_BAKE_INTERPRETER_)
 # @param   location  the layer to inspect: local | default | template
 # @env     VM_BAKE_TEMPLATE_DIR  where the shipped variable templates (and their docs) live
 # @example vm-bake help env FREEBSD_SRC
 # @see     getenv
+# @see     printenv
+# @see     help environment
 # @see     help intp
 #@end
-_help_env0() {
-        printf '%s\n' "Documented environment variables -- show one with: help env <name>" ""
-        {
-                ls "$VM_BAKE_TEMPLATE_DIR/environment" 2>/dev/null
-                ls "$VM_BAKE_BASE/.env/default" 2>/dev/null
-                ls "$VM_BAKE_BASE/.env/local" 2>/dev/null
-        } | sort -u | sed 's/^/  /'
+___help_env0() {
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note 'help env <name> shows one variable: the layer and file its value comes from, the value, its documentation'"
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note 'the name may be short, without the prefix of a variable or of an interpreter pin: FREEBSD_SRC, guest_find'"
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note 'help env <name> <location> looks into one layer: local (your override), default (the profile), template (as shipped)'"
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note 'printenv lists every variable with its effective value, printenv <VAR> one of them'"
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note 'help environment explains the layers and how an interpreter pin decides whether a command is shown or run'"
+        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" note 'help intp <function> is the same for the pin of one function; getenv, setenv, unsetenv read and change a value'"
 }
 
 #@help __help_env1

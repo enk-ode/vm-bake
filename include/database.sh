@@ -219,11 +219,13 @@ __environment_init0() {
 }
 
 #@help ___environment_init1
-# @internal arity-1 sibling of 'environment init' (environment init <profile>  -- the profile named): the profile is shipped (environment profile valid), then 'environment install'
+# @internal arity-1 sibling of 'environment init' (environment init <profile>  -- the profile named): the profile is shipped (environment profile valid), then 'environment install', then the cache built anew (environment cache on: the install dropped it, every later call would scan .env/ file by file), then 'hostkey secret ensure' (a database from before the secret tree moves the private halves of its ssh host keys out of the records)
 #@end
 ___environment_init1() {
         printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" environment profile valid '$1'"
         printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" environment install '$1'"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" environment cache on"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey secret ensure"
 }
 
 #@help _profile_show0
@@ -250,14 +252,14 @@ _profile_show0() {
 
 #@help _environment_install1
 # @command environment install <profile>
-# @summary Act terminal: the script that copies every template the profile lists into .env/default (0600), removes the default pins the profile no longer lists (a renamed terminal's old pin would bind the wrong function), records the profile marker, invalidates the environment cache when one is there and says so; a local pin that names no function is reported
+# @summary Act terminal: the script that copies every template the profile lists into .env/default (0600), removes the defaults the profile no longer lists (a renamed terminal's old pin would bind the wrong function, a removed variable would linger), records the profile marker, invalidates the environment cache when one is there and says so; a local pin that names no function is reported
 # @group   configuration
 # @internal
 # @see     environment init
 # @env     VM_BAKE_TEMPLATE_DIR  where the profile and its templates live
 # @env     VM_BAKE_PROFILE_ALL  the profile lists (VM_BAKE_PROFILE_<PROFILE>): line 1 names the variables to install
 # @env     VM_BAKE_CACHE_ENV_ARGS  the environment cache, invalidated by the install
-# @env     VM_BAKE_INTERPRETER_<function>  the pins the profile installs; a default pin the profile no longer lists is removed
+# @env     VM_BAKE_INTERPRETER_<function>  the pins the profile installs; a default the profile no longer lists is removed, a local override of a variable no longer shipped is reported
 #@end
 _environment_install1() {
         local var="" f="" prof="" stem=""
@@ -268,11 +270,18 @@ _environment_install1() {
         printf '%s\n' "$MODIFY_FILE_COPY_FORCE '$VM_BAKE_TEMPLATE_DIR/environment/VM_BAKE_PROFILE_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')' '$VM_BAKE_BASE/.env/default/VM_BAKE_PROFILE_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')'"
         printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$VM_BAKE_BASE/.env/default/VM_BAKE_PROFILE_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')'"
         prof="$VM_BAKE_TEMPLATE_DIR/environment/VM_BAKE_PROFILE_$(printf '%s' "$1" | tr '[:lower:]' '[:upper:]')"
-        for f in "$VM_BAKE_BASE"/.env/default/VM_BAKE_INTERPRETER_*; do
+        for f in "$VM_BAKE_BASE"/.env/default/VM_BAKE_*; do
                 test -f "$f" || continue
+                case "${f##*/}" in VM_BAKE_PROFILE_*) continue ;; esac
                 head -1 "$prof" 2>/dev/null | tr ' ' '\n' | grep -qx "${f##*/}" && continue
                 printf '%s\n' "$MODIFY_FILE_REMOVE '$f'"
-                emit_note "removed the stale default pin ${f##*/} (the profile no longer lists it)"
+                emit_note "removed the stale default ${f##*/} (the profile no longer lists it)"
+        done
+        for f in "$VM_BAKE_BASE"/.env/local/VM_BAKE_*; do
+                test -f "$f" || continue
+                case "${f##*/}" in VM_BAKE_INTERPRETER_*|VM_BAKE_CACHE_ENV_ARGS) continue ;; esac
+                head -1 "$prof" 2>/dev/null | tr ' ' '\n' | grep -qx "${f##*/}" && continue
+                emit_note "local override ${f##*/} names no variable of this version (removed from the profile?) -- check: unsetenv ${f##*/}"
         done
         for f in "$VM_BAKE_BASE"/.env/local/VM_BAKE_INTERPRETER_*; do
                 test -f "$f" || continue
@@ -302,7 +311,7 @@ __environment_cache0() {
 
 #@help ___environment_cache_on0
 # @command environment cache on
-# @summary Build the environment cache, the pattern of stage site mk: 'environment cache render' redirected into .env/local/VM_BAKE_CACHE_ENV_ARGS.new (a fresh scan of .env/), then 'environment cache place' moves it into place (0600) and says how many variables. The scan happens when the lines run, not when this command generates: a compiled script carries them, and they see the setenv acts before them. A database whose cache predates this version knows no pin for 'place' and only displays it: re-sync first (environment init <profile>), it drops the cache
+# @summary Build the environment cache, the pattern of stage site mk: 'environment cache render' redirected into .env/local/VM_BAKE_CACHE_ENV_ARGS.new (a fresh scan of .env/), then 'environment cache place' moves it into place (0600) and says how many variables. The scan happens when the lines run, not when this command generates: a compiled script carries them, and they see the setenv acts before them. A database whose cache predates this version knows no pin for 'place' and only displays it: re-sync first (environment init <profile>): it drops the cache and builds it anew
 # @group   configuration
 # @env     VM_BAKE_CACHE_ENV_ARGS  the cache file the lines write
 # @see     environment cache render
@@ -529,7 +538,7 @@ __environment_frozen_allows1() {
 
 #@help ___init1
 # @command init <profile>
-# @summary The line bootstrap runs against the new database (and again on a re-run, which refreshes the defaults): initialize the database at VM_BAKE_BASE: the layout (database init), then the profile's environment (environment init), then the environment cache (environment cache on) -- every later invocation reads one file instead of the layered store
+# @summary The line bootstrap runs against the new database (and again on a re-run, which refreshes the defaults): initialize the database at VM_BAKE_BASE: the layout (database init), then the profile's environment (environment init, which ends in the environment cache) -- every later invocation reads one file instead of the layered store
 # @group   configuration
 # @internal
 # @param   profile  minimal or all
@@ -538,7 +547,6 @@ __environment_frozen_allows1() {
 ___init1() {
         printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" database init"
         printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" environment init '$1'"
-        printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" environment cache on"
 }
 
 #@help __init0
@@ -871,20 +879,15 @@ _version0() {
 }
 
 #@help ___batch0
-# @internal arity-0 sibling of 'batch' (reads commands from stdin)
+# @internal arity-0 sibling of 'batch': the lines of stdin are the batch -- the generator passes them on, the interpreter of the batch runs them
 #@end
 ___batch0() {
-        local tempfile="$VM_BAKE_BASE/.tmp/batch.$$"
-
-        cat <<EOF
-"\$VM_BAKE_CONTEXT_SCRIPT" cat "$tempfile"
-"\$VM_BAKE_CONTEXT_SCRIPT" batch "$tempfile" true
-EOF
+        cat
 }
 
 #@help __batch1
-# @command batch <file>
-# @summary Execute a file of vm-bake commands line by line (VM_BAKE_BATCH_KEEP_GOING: 0 = stop at the first failing line, 1 = keep going): the file is readable: rewrite to the runner 'batch <file> false' (no cleanup), else an error line
+# @command batch [<file>]
+# @summary Execute vm-bake commands line by line, from a file or, without one, from stdin ('vm-bake dump | vm-bake batch'; VM_BAKE_BATCH_KEEP_GOING: 0 = stop at the first failing line, 1 = keep going): the file is readable: rewrite to the runner 'batch <file> false' (no cleanup), else an error line
 # @group   database
 # @param   file  file of commands to execute
 # @example vm-bake batch commands.txt
@@ -946,12 +949,24 @@ _batch2() {
 
         # Create batch file with enhanced format
         local batch_file="$VM_BAKE_BASE/.tmp/batch-exits/$batch_id"
-        # Truncate existing file or create new one (round-robin allocation)
+        # A slot that comes round is removed, not truncated: the directory decides,
+        # not the owner of the old file (a run under sudo may have left it)
+        $MODIFY_FILE_REMOVE "$batch_file" 2>>"$LOG_FILE"
         if ! : > "$batch_file" 2>>"$LOG_FILE"; then
                 echo "# Error: Failed to create batch file: $batch_file" >&2
                 export VM_BAKE_INTERPRETER_batch2="$saved_batch_interpreter"
                 set +e
                 return 1
+        fi
+
+        owner_keep "$batch_file"
+
+        # The lines a batch combinator handed over take the slot's place in the ring
+        if [ "$cleanup" = "true" ]; then
+                if $MODIFY_FILE_MOVE_FORCE "$filepath" "$base/.tmp/batch.$batch_id" 2>>"$LOG_FILE"; then
+                        filepath="$base/.tmp/batch.$batch_id"
+                fi
+                owner_keep "$filepath"
         fi
 
         trace_log "|" "_batch2" "Batch execution (batch_id=$batch_id, producer_bit=$p_bit)"
@@ -1026,7 +1041,7 @@ _batch2() {
         local function_call=$CALL
 
         # Execute command
-        eval "process_arguments $remaining_args"
+        eval "process_arguments $remaining_args" < /dev/null
         local exit_code=$?
 
         # Record result in batch file
@@ -1141,6 +1156,7 @@ __dump0() {
 # @see     dump env prologue
 # @see     dowry dump all
 # @see     hostkey dump all
+# @see     switch dump all
 # @see     template dump all
 # @see     image dump all
 # @see     guest dump all
@@ -1152,6 +1168,7 @@ ___dump_all0() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" dump env prologue"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" dowry dump all"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" hostkey dump all"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" switch dump all"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" template dump all"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image dump all"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest dump all"

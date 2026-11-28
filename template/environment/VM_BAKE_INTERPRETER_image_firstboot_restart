@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the image bake (image firstboot restart), pinned to sudo sh: vm poweroff and vm start are root's (vm-bhyve runs bhyve as root). Inspect first: vm-bake setintp image_firstboot_restart cat.

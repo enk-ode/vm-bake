@@ -1,0 +1,2 @@
+W. Europe Standard Time
+# @summary Timezone of a Windows bake by its Windows name (tzutil /l lists them): W. Europe Standard Time is Berlin. The clock itself runs in UTC (RealTimeIsUniversal), as vm-bhyve hands it over.

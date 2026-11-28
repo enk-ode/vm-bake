@@ -1,2 +1,2 @@
 1600x1000
-# @summary Size of a Xephyr compartment (session create x): WIDTHxHEIGHT; the compartment is resizeable afterwards.
+# @summary Size of a Xephyr compartment (session create x): WIDTHxHEIGHT; the compartment is resizeable afterwards. One program alone: setenv VM_BAKE_XEPHYR_SCREEN_<program> <WIDTHxHEIGHT>, then create its session script again.

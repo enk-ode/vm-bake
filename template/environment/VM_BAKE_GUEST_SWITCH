@@ -1,2 +1,3 @@
-dev
-# @summary Name of the vm-bhyve switch the guests hang on; created as a manual switch on VM_BAKE_GUEST_BRIDGE when missing (guest switch ensure).
+switch0
+# @summary The switch of a template without a 'service net <switch>' line (the builder, a bake's first boot, a guest of a plain template): the name of a switch record (switch add <switch> <bridge> <gateway/prefix>), which gives bridge, gateway and resolver. A template that names its own switch overrides it over the chain.
+# @see VM_BAKE_INTERPRETER_switch_ensure

@@ -22,7 +22,11 @@
 #                   pipeline produce_with_exit | to_trace_file |
 #                   consume_with_exit | to_trace_file, traces and logs
 #                   (trace_log, LOG_FILE, retention)
-#   exit arithmetic the batch ring .tmp/batch-exits (get_batch_id,
+#   exit arithmetic the batch ring: 64 slots, .tmp/batch-exits/<slot> the
+#                   exits of a run and .tmp/batch.<slot> the lines a batch
+#                   combinator handed over (kept when the run failed), both
+#                   overwritten when the slot comes round and both the
+#                   owner's whoever ran (get_batch_id, owner_keep,
 #                   store_batch_exits), combine_exit_codes and
 #                   check_batch_success: a code above 128 is a batch pointer
 #                   only when the child is the runner or a batch combinator,
@@ -269,7 +273,7 @@ run_env() {
   # fallback: if PATH is set in .env it appears later in $env_args and wins
   # (env applies the last assignment of a duplicate var). VM_BAKE_PATH is
   # NOT consulted here - it is baked only into generated command scripts.
-  eval "env - PATH=\"$PATH\" $env_args $subprocess_passthrough $runtime_vars VM_BAKE_CONTEXT_SCRIPT=\"\$script_path\" VM_BAKE_BASE=\"\$VM_BAKE_BASE\" \"\$@\""
+  eval "env - PATH=\"$PATH\" $env_args $subprocess_passthrough $runtime_vars VM_BAKE_CONTEXT_SCRIPT=\"\$script_path\" VM_BAKE_BASE=\"\$VM_BAKE_BASE\" VM_BAKE_OWNER=\"\$VM_BAKE_OWNER\" \"\$@\""
   local exit_code=$?
   trace_log "<" "run_env" "External command completed (exit: $exit_code)"
 
@@ -619,6 +623,7 @@ pin_of() {
       __*)  PIN=$VM_BAKE_COMBINATOR_INTERPRETER ;;
       *)    PIN=$VM_BAKE_TERMINAL_INTERPRETER ;;
     esac
+    case "$PIN" in sh) test "$VM_BAKE_OWNER" = "$(id -un)" || PIN="sudo -u $VM_BAKE_OWNER sh" ;; esac
     printf '%s\n' "$PIN"
   )
 }
@@ -844,11 +849,12 @@ produce_with_exit() {
 	trace_log "|" "produce_with_exit" "ENTRY: VM_BAKE_CONTEXT_CALL='$VM_BAKE_CONTEXT_CALL'"
 
 	set +e  # Temporarily disable errexit to capture exit code
-	# Close stdin to prevent reading from inherited pipes (nested pipeline issue)
+	# The generator inherits the caller's stdin: a form that takes its input
+	# from stdin reads it here. The batch runner gives its lines none.
 	# Stderr flows naturally (not captured) to allow LOG_FILE redirections to work
 	# A subshell: an exit inside the dispatched function ends the subshell,
 	# not this one, and the exit code reaches the file below
-	( dispatch ) </dev/null > "$stdout_file"
+	( dispatch ) > "$stdout_file"
 	local dispatch_exit=$?
 	trace_log "|" "produce_with_exit" "dispatch returned: $dispatch_exit before set -e"
 	set -e  # Re-enable errexit
@@ -930,6 +936,13 @@ consume_with_exit() {
 	return $exit_code
 }
 
+# owner_keep <path>... -- what a run as another user (root under sudo) has
+# just created in the database belongs to the database's owner again; a run
+# as the owner does nothing
+owner_keep() {
+	test "$VM_BAKE_OWNER" = "$(id -un)" || $MODIFY_FILE_OWNER "$VM_BAKE_OWNER" "$@" 2>>"$LOG_FILE" || true
+}
+
 # batch_id_take -- BATCH_ID is the next slot of the batch ring (64 slots,
 # round-robin; the counter file holds the next). No process: the counter
 # is read with read, the id is a variable. get_batch_id prints it.
@@ -945,7 +958,9 @@ batch_id_take() {
 
 	# Calculate next position (circular)
 	local next_id=$(( (batch_id + 1) % 64 ))
+	$MODIFY_FILE_REMOVE "$counter_file" 2>>"$LOG_FILE"
 	echo "$next_id" > "$counter_file" 2>>"$LOG_FILE"
+	owner_keep "$counter_file"
 
 	# Return current position (caller will overwrite this batch file)
 	BATCH_ID=$batch_id
@@ -1362,8 +1377,9 @@ process_arguments() {
 
   # Create log directory for today (if logging/tracing enabled)
   if [ "$log_retention" -gt 0 ] || [ "$trace_retention" -gt 0 ]; then
-    local log_dir="$log_base/.log/$log_date"
+    local log_dir="$log_base/.log/vm-bake/host/$log_date"
     $MODIFY_DIR_CREATE "$log_dir" 2>>"$LOG_FILE" || true
+    test "$VM_BAKE_OWNER" = "$(id -un)" || $MODIFY_FILE_OWNER "$VM_BAKE_OWNER" "$log_base/.log/vm-bake" "$log_base/.log/vm-bake/host" "$log_dir" 2>>"$LOG_FILE" || true
     # Set proper permissions on .log directory (extract from VM_BAKE_INIT_DIR_CONFIG)
     local log_mode=$(echo "$VM_BAKE_INIT_DIR_CONFIG" | grep '^\.log:' | cut -d: -f2)
     if [ -n "$log_mode" ]; then
@@ -1378,14 +1394,15 @@ process_arguments() {
   if [ ! -d "$VM_BAKE_BASE/.tmp/batch-exits" ]; then
     $MODIFY_DIR_CREATE "$VM_BAKE_BASE/.tmp" "$VM_BAKE_BASE/.tmp/batch-exits" 2>>"$LOG_FILE" || true
     $MODIFY_FILE_PERMS 0750 "$VM_BAKE_BASE/.tmp" 2>>"$LOG_FILE" || true
+    test "$VM_BAKE_OWNER" = "$(id -un)" || $MODIFY_FILE_OWNER "$VM_BAKE_OWNER" "$VM_BAKE_BASE/.tmp" "$VM_BAKE_BASE/.tmp/batch-exits" 2>>"$LOG_FILE" || true
   fi
 
   # Setup LOG_FILE (if not already set and retention > 0)
   # Treat /dev/null as "not set" since it's the default value
   if { [ -z "${LOG_FILE:-}" ] || [ "$LOG_FILE" = "/dev/null" ]; } && [ "$log_retention" -gt 0 ]; then
     # Only use real log file if directory exists and is writable (graceful degradation)
-    if [ -d "$log_base/.log/$log_date" ] && [ -w "$log_base/.log/$log_date" ]; then
-      export LOG_FILE="$log_base/.log/$log_date/${log_timestamp}_${func_name}.log"
+    if [ -d "$log_base/.log/vm-bake/host/$log_date" ] && [ -w "$log_base/.log/vm-bake/host/$log_date" ]; then
+      export LOG_FILE="$log_base/.log/vm-bake/host/$log_date/${log_timestamp}_${func_name}.log"
     else
       export LOG_FILE="/dev/null"
     fi
@@ -1398,8 +1415,8 @@ process_arguments() {
   # If user hasn't explicitly set VM_BAKE_TRACE_FILE, create it in database's .log/ directory
   if [ -z "${VM_BAKE_TRACE_FILE:-}" ] && [ "$trace_retention" -gt 0 ]; then
     # Only use real trace file if directory exists and is writable (graceful degradation)
-    if [ -d "$log_base/.log/$log_date" ] && [ -w "$log_base/.log/$log_date" ]; then
-      export VM_BAKE_TRACE_FILE="$log_base/.log/$log_date/${log_timestamp}_${func_name}.trace"
+    if [ -d "$log_base/.log/vm-bake/host/$log_date" ] && [ -w "$log_base/.log/vm-bake/host/$log_date" ]; then
+      export VM_BAKE_TRACE_FILE="$log_base/.log/vm-bake/host/$log_date/${log_timestamp}_${func_name}.trace"
     else
       unset VM_BAKE_TRACE_FILE
     fi
@@ -1433,6 +1450,7 @@ process_arguments() {
   if [ -n "${VM_BAKE_TRACE_FILE:-}" ]; then
     trace_log "|" "process_arguments" "provided arguments '$*' resolve to function call: '$resolved_call'"
     trace_log "|" "process_arguments" "inherited EXIT_BITS: $init_bits"
+    test "$VM_BAKE_OWNER" = "$(id -un)" || $MODIFY_FILE_OWNER "$VM_BAKE_OWNER" "$VM_BAKE_TRACE_FILE" 2>>"$LOG_FILE" || true
 
     # Determine interpreter based on resolved function (intrinsic classification)
     local interpreter=$(echo "$resolved_call" | lookup_interpreter)
@@ -1482,6 +1500,7 @@ process_arguments() {
     # Clean up temp files
     $MODIFY_FILE_REMOVE "$temp_producer_exit" "$temp_producer_out" "$temp_producer_err" "$temp_consumer_exit" \
           "$temp_after_produce" "$temp_after_trace1" "$temp_after_consume"
+    test "$VM_BAKE_OWNER" = "$(id -un)" || test ! -f "$LOG_FILE" || $MODIFY_FILE_OWNER "$VM_BAKE_OWNER" "$LOG_FILE" 2>/dev/null || true
 
     trace_log "|" "process_arguments" "producer exit code: $producer_exit"
     trace_log "|" "process_arguments" "consumer exit code: $consumer_exit"
@@ -1522,6 +1541,7 @@ process_arguments() {
     local consumer_exit=$(cat "$temp_consumer_exit" 2>/dev/null || echo "ERROR_CONSUMER")
 
     $MODIFY_FILE_REMOVE "$temp_producer_exit" "$temp_producer_out" "$temp_producer_err" "$temp_consumer_exit"
+    test "$VM_BAKE_OWNER" = "$(id -un)" || test ! -f "$LOG_FILE" || $MODIFY_FILE_OWNER "$VM_BAKE_OWNER" "$LOG_FILE" 2>/dev/null || true
 
     # Combine exit codes and construct hierarchical structure
     # Let combine_exit_codes understand what exit codes mean and handle them
@@ -1756,6 +1776,33 @@ line_insert_emit() {
 # sq <text> — <text> as ONE single-quoted shell word (a quote inside becomes
 # '\''), for values that travel inside an emitted line: labels, descriptions,
 # error reasons that may contain quotes or parentheses
+# guest_mac <address[/prefix]> -- the MAC of the guest of that address:
+# 58:9c:fc and the last three octets, so that the record of a guest says
+# which MAC its network interface carries.
+guest_mac() {
+  printf '%s' "${1%/*}" | awk -F. '{ printf "58:9c:fc:%02x:%02x:%02x", $2, $3, $4 }'
+}
+
+# secret_dir -- the tree for what no guest may read (the private half of
+# every ssh host key): .secret/<database> beside the database, the database
+# taken by its physical path, so the active link and the name lead to the
+# same tree and every database of the directory has its own. No view shows
+# it: a view shows paths of the home, and 'template home valid' refuses a
+# path that holds .secret or lies in it.
+secret_dir() {
+  local base=""
+  base=$(cd "$VM_BAKE_BASE" 2>/dev/null && pwd -P) || base="$VM_BAKE_BASE"
+  printf '%s\n' "${base%/*}/.secret/${base##*/}"
+}
+
+# secret_tree_line <family> <name> -- the batch line that makes the place of
+# one secret, <secret tree>/<family>/<name>, every level of it 0700
+secret_tree_line() {
+  local sec=""
+  sec=$(secret_dir)
+  printf '%s\n' "install -d -m 700 '${sec%/*}' '$sec' '$sec/$1' '$sec/$1/$2' || exit 1"
+}
+
 sq() {
   local Q
   q "$1"

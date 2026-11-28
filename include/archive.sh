@@ -92,9 +92,9 @@ __archiver_set0() {
 #@end
 _export_collection_write0() {
 	local home="" g="" l="" f="" lines="" missing="" n=0
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	for g in "$VM_BAKE_BASE"/hostkey/*/; do
-		test -f "$g/key" || continue
+		test -f "$g/key.pub" || continue
 		lines="$lines
 db/hostkey/$(basename "$g")/key
 db/hostkey/$(basename "$g")/key.pub"
@@ -142,12 +142,13 @@ $(find "$l/object" \( -type f -o -type l \) | sed "s|^$VM_BAKE_BASE/|db/|")"
 #@end
 _export_tree_write0() {
 	local home="" tree="$VM_BAKE_BASE/export/tree" l="" src="" n=0
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	printf '%s\n' "rm -rf '$tree' && $MODIFY_DIR_CREATE '$tree' && $MODIFY_FILE_PERMS 0700 '$tree'"
 	while IFS= read -r l; do
 		test -n "$l" || continue
 		case "$l" in
 		guest/*) src="$VM_BAKE_BASE/$l" ;;
+		db/hostkey/*/key) src="$(secret_dir)/${l#db/}" ;;
 		db/*) src="$VM_BAKE_BASE/${l#db/}" ;;
 		pkg/*) src="$VM_BAKE_PKG_DIR/${l#pkg/}" ;;
 		home/*) src="$home/${l#home/}" ;;
@@ -646,11 +647,12 @@ __manifest_tree_matches2() {
 #@end
 __import_check_clear1() {
 	local home="" l="" dst="" new=0 same=0 findings=""
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	while IFS= read -r l; do
 		test -n "$l" || continue
 		case "$l" in
 		guest/*) dst="$VM_BAKE_BASE/$l" ;;
+		db/hostkey/*/key) dst="$(secret_dir)/${l#db/}" ;;
 		db/*) dst="$VM_BAKE_BASE/${l#db/}" ;;
 		pkg/*) dst="$VM_BAKE_PKG_DIR/${l#pkg/}" ;;
 		home/*) dst="$home/${l#home/}" ;;
@@ -682,11 +684,12 @@ __import_check_clear1() {
 #@end
 _import_place1() {
 	local home="" l="" dst="" n=0 kept=0
-	eval "home=~$(id -un)"
+	eval "home=~$VM_BAKE_OWNER"
 	while IFS= read -r l; do
 		test -n "$l" || continue
 		case "$l" in
 		guest/*) dst="$VM_BAKE_BASE/$l" ;;
+		db/hostkey/*/key) dst="$(secret_dir)/${l#db/}" ;;
 		db/*) dst="$VM_BAKE_BASE/${l#db/}" ;;
 		pkg/*) dst="$VM_BAKE_PKG_DIR/${l#pkg/}" ;;
 		home/*) dst="$home/${l#home/}" ;;
@@ -696,6 +699,7 @@ _import_place1() {
 			kept=$((kept + 1))
 			continue
 		fi
+		case "$l" in db/hostkey/*/key) l=${l#db/hostkey/}; secret_tree_line hostkey "${l%/key}"; l="db/hostkey/$l" ;; esac
 		printf '%s\n' "$MODIFY_DIR_CREATE $(sq "$(dirname "$dst")") && cp -RpP $(sq "$1/$l") $(sq "$dst") || exit 1"
 		n=$((n + 1))
 	done 2>/dev/null < "$1/collection"

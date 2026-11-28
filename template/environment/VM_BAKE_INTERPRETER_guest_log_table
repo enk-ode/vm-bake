@@ -1,0 +1,2 @@
+cat
+# Display terminal guest log table, pinned to cat: it prints the log sources of a guest as text.

@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the guests (guest share write), pinned to sudo sh: md and mount of the clone's disk and its fstab need root. Inspect first: vm-bake setintp guest_share_write cat.

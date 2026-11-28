@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the switches (switch ensure), pinned to sudo sh: vm-bhyve needs root to create the switch on the bridge. Inspect first: vm-bake setintp switch_ensure cat.

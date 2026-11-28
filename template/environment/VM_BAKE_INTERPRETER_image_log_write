@@ -1,0 +1,2 @@
+sudo sh
+# Act terminal of the image bake (image log write), pinned to sudo sh: it edits syslog.conf, newsyslog.conf and rc.conf of the image and writes an rc.d script as root. Inspect first: vm-bake setintp image_log_write cat.

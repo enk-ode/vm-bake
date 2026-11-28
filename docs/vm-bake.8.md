@@ -1,6 +1,6 @@
 % VM_BAKE(8) vm-bake | System Manager's Manual
 % Dr. Johannes Brügmann
-% November 12, 2026
+% November 28, 2026
 
 # NAME
 
@@ -23,15 +23,18 @@ yields, a *guest* a clone of an image with its rendered vm.conf, a
 *session* the client script that brings one application of the guest onto
 the host desktop. There is one home, the host's: a guest whose template
 says `service files view` mounts a *view* of it over virtio-9p, sees of the
-rest what the template's home lines allow, and works in its own clones of
+rest what the template's home lines allow and of the host outside it what
+its share lines hand it read-only, and works in its own clones of
 the host's repositories. Starting and stopping guests stays with vm-bhyve.
 
-Four ways bake an image, chosen by the template's `bake` word: `chroot`
+Five ways bake an image, chosen by the template's `bake` word: `chroot`
 (FreeBSD: pkgbase into the mounted disk, on the host or in a builder
 guest, no first boot), `cloud-init` (Linux: a cloud image and a seed CD,
 one first boot), `autoinstall` (OpenBSD: the install ISO with a response
-file and a site set on a second CD, the console driven) and `apkovl`
-(Alpine: the live ISO and an overlay on a second CD, unattended). Every
+file and a site set on a second CD, the console driven), `apkovl`
+(Alpine: the live ISO and an overlay on a second CD, unattended) and
+`unattend` (Windows: the install ISO repacked with an answer file and a
+PowerShell script, OpenSSH and winget from the box). Every
 way ends with the first boot reporting its packages on the console; a
 missing package ends the bake with an error naming it.
 
@@ -94,8 +97,26 @@ Start here.
     vm-bake unsetintp image_disk_create           (the profile's pin again)
     A batch pinned to cat prints its lines and runs none of them, setenv
     and unsetenv included. Every call leaves its trace under
-    \<db\>/.log/\<date\>/ with the resolved interpreter, the text handed to it
-    and its answer -- read that before running anything again.
+    \<db\>/.log/vm-bake/host/\<date\>/ with the resolved interpreter, the text handed to it
+    and its answer -- read that before running anything again. The pin
+    sh is the owner's shell (the topic Owner below).
+
+**Owner**
+:   
+    vm-bake acts for an owner: the user whose home carries the views and
+    the clones, whose login the sessions use in the guests, and who runs
+    every act pinned to sh (the records, git, ssh, the zfs lines that
+    zfs allow delegates). VM_BAKE_OWNER names that user; unset, it is the
+    owner of the database VM_BAKE_BASE (~/.vm-bake/db unless set). Both
+    are variables of the process, never values of .env, and the engine
+    hands them down to every line. Running vm-bake yourself, you are the
+    owner and sh is sh. Run by another user for the owner -- root for the
+    bake over night, whom sudo never asks -- the pin sh resolves to
+    'sudo -u \<owner\> sh', the pins sudo sh stay, and what the engine
+    makes itself (.tmp, the traces) is given to the owner:
+    sudo sh -c 'VM_BAKE_BASE=/home/brj/.vm-bake/db /home/brj/bin/vm-bake image list'
+    The trace names the pin as resolved (Interpreter resolved: sudo -u
+    brj sh); getintp shows the pin as stored.
 
 ## Configuration
 
@@ -113,7 +134,7 @@ pins read and changed (setenv, getenv, unsetenv, setintp, getintp).
 :   Manage the cached-environment optimisation
 
 **environment cache on**
-:   Build the environment cache, the pattern of stage site mk: 'environment cache render' redirected into .env/local/VM_BAKE_CACHE_ENV_ARGS.new (a fresh scan of .env/), then 'environment cache place' moves it into place (0600) and says how many variables. The scan happens when the lines run, not when this command generates: a compiled script carries them, and they see the setenv acts before them. A database whose cache predates this version knows no pin for 'place' and only displays it: re-sync first (environment init \<profile\>), it drops the cache
+:   Build the environment cache, the pattern of stage site mk: 'environment cache render' redirected into .env/local/VM_BAKE_CACHE_ENV_ARGS.new (a fresh scan of .env/), then 'environment cache place' moves it into place (0600) and says how many variables. The scan happens when the lines run, not when this command generates: a compiled script carries them, and they see the setenv acts before them. A database whose cache predates this version knows no pin for 'place' and only displays it: re-sync first (environment init \<profile\>): it drops the cache and builds it anew
 
 **environment refresh**
 :   The environment as a new call finds it: at generation time VM_BAKE_CACHE_ENV_ARGS and VM_BAKE_CONTEXT_BOOTSTRAPPED are unset; the lines are 'environment cache off' and 'environment cache on' -- the cache rebuilt from .env/ when they run, the calls after them look their pins up afresh. A dump places it after the setenv lines of its prologue and of its epilogue
@@ -140,7 +161,7 @@ pins read and changed (setenv, getenv, unsetenv, setintp, getintp).
 :   Show all effective environment variables, or just one
 
 **help env [\<name\> [\<location\>]]**
-:   Text terminal: the documented variables (templates, and the copies under .env); show one with 'help env \<name\>' -- the name resolves literal, then VM_BAKE_\<name\>, then VM_BAKE_INTERPRETER_\<name\>
+:   Without a name: the ways to go on, as notes -- 'help env \<name\>' for one variable, 'printenv' for the list of all with their values, 'help environment' for the layers and the pins, 'help intp \<function\>' for a function's pin. With a name: the variable's source, value and documentation -- the name resolves literal, then VM_BAKE_\<name\>, then VM_BAKE_INTERPRETER_\<name\>
 
 **setintp \<function\> \<interpreter\>**
 :   Pin a function's interpreter: rewrite to 'setenv VM_BAKE_INTERPRETER_\<function\> \<interpreter\>' -- sugar for the pin's name, nothing more; a class default is set with setenv by its own name
@@ -152,7 +173,7 @@ pins read and changed (setenv, getenv, unsetenv, setintp, getintp).
 :   Drop a function's local interpreter pin: rewrite to 'unsetenv VM_BAKE_INTERPRETER_\<function\>'; the default of the profile applies again
 
 **help intp \<function\> [\<location\>]**
-:   Show the documentation of a function's interpreter pin: rewrite to 'help env VM_BAKE_INTERPRETER_\<function\>'
+:   Show the documentation of a function's interpreter pin, from the layer that holds it (read at generation time; a function without a pin shows as 'no value in location'): rewrite to 'help intp \<function\> \<location\>', which is 'help env VM_BAKE_INTERPRETER_\<function\> \<location\>'
 
 ## Database lifecycle
 
@@ -176,8 +197,8 @@ Back up, restore and batch-drive the database itself.
 **version**
 :   Print the version of this vm-bake: the dump format it writes and restores (VM_BAKE_FORMAT) and the commit of the checkout it runs from (git; 'unknown' without one) -- what a dump carries in its header and what a report names
 
-**batch \<file\>**
-:   Execute a file of vm-bake commands line by line (VM_BAKE_BATCH_KEEP_GOING: 0 = stop at the first failing line, 1 = keep going): the file is readable: rewrite to the runner 'batch \<file\> false' (no cleanup), else an error line
+**batch [\<file\>]**
+:   Execute vm-bake commands line by line, from a file or, without one, from stdin ('vm-bake dump \| vm-bake batch'; VM_BAKE_BATCH_KEEP_GOING: 0 = stop at the first failing line, 1 = keep going): the file is readable: rewrite to the runner 'batch \<file\> false' (no cleanup), else an error line
 
 **dump [\<template\>]**
 :   The complete dump of this database as replay lines (rewrite to 'dump all'), or one template (rewrite to 'template dump \<template\>')
@@ -191,10 +212,10 @@ Back up, restore and batch-drive the database itself.
 ## Templates
 
 A template is the build recipe of an image: the base (a release, a
-stage, a cloud image, an iso), how it is baked, firmware, resources,
+stage, a cloud image, an iso), how it is baked, firmware, resources, the multiplexer of its sessions,
 and the lists of packages, rc.conf lines, users, host services the
-guest may use, what it must not reach, its data disks, session
-protocols and the daemons its init starts. Templates inherit: scalars from the nearest ancestor, lists
+guest may use, what it must not reach, its data disks, the shares of the host it reads, session
+protocols, the applications it offers to the host, the daemons its init starts and where its logs lie. Templates inherit: scalars from the nearest ancestor, lists
 as the union of the chain minus the masks. The root 'empty' always
 exists and holds nothing.
 
@@ -220,7 +241,7 @@ exists and holds nothing.
 :   The base is a ready-made image (a FreeBSD VM image, a Linux cloud image): the template exists, arch, version (a word; FreeBSD's \<major\>.\<minor\>-RELEASE gives the ABI), url and digest are valid; then the record 'image \<arch\> \<version\> \<url\> \<sha256\>'
 
 **template base iso \<template\> \<arch\> \<path\> \<sha256\>**
-:   The base is an installation medium -- the install ISO of OpenBSD (bake autoinstall), a live ISO of Alpine (bake apkovl), Windows (bake cloud-init via cloudbase-init): the template exists, arch, path and digest are valid; then the record 'iso \<arch\> \<path\> \<sha256\>'
+:   The base is an installation medium -- the install ISO of OpenBSD (bake autoinstall), a live ISO of Alpine (bake apkovl), the install ISO of Windows (bake unattend): the template exists, arch, path and digest are valid; then the record 'iso \<arch\> \<path\> \<sha256\>'
 
 **template base drop \<template\>**
 :   Remove the template's own base record: the template exists, a base is set; then 'template leaf erase'
@@ -237,6 +258,9 @@ exists and holds nothing.
 **template bake apkovl \<template\>**
 :   The image is installed by Alpine's setup-alpine in a throwaway guest: the base is a live ISO of Alpine (template base iso), an overlay rendered from the template (the apkovl the live system takes from a second CD) answers the installer, the first boot adds the packages and powers off, then the disk is sealed: the template exists; then the record
 
+**template bake unattend \<template\>**
+:   The image is installed by Windows Setup in a throwaway guest: the base is the Windows install ISO as Microsoft ships it (template base iso), the medium is written anew with autounattend.xml and the scripts rendered from the template at its root, Setup installs and reboots, the first logon adds the OpenSSH server, the users and the packages (winget) and powers off, then the disk is sealed: the template exists; then the record. The packages of such a template are winget ids (Mozilla.Thunderbird), its users become administrators with a password, its daemons tasks at startup
+
 **template bake drop \<template\>**
 :   Remove the template's own bake record: the template exists, a bake is set; then 'template leaf erase'
 
@@ -248,6 +272,15 @@ exists and holds nothing.
 
 **template firmware drop \<template\>**
 :   Remove the template's own firmware record: the template exists, a firmware is set; then 'template leaf erase'
+
+**template mux screen \<template\>**
+:   The guests of this template keep a program running under screen: the template exists; then the record. The multiplexer is the guest's side of 'ssh -\> multiplexer -\> program': 'session create app' wraps a program in it and 'session create x' keeps xpra under it, read over the chain from the nearest template that says so; a chain that says nothing means screen. The template carries the package (screen), 'template package add'
+
+**template mux tmux \<template\>**
+:   The guests of this template keep a program running under tmux (in the base system of OpenBSD, a package elsewhere): the template exists; then the record. A tmux session is named like a screen session, with an underscore where the name would carry a colon or a dot (tmux reads both as separators)
+
+**template mux drop \<template\>**
+:   Remove the template's own multiplexer record: the template exists, a multiplexer is set; then 'template leaf erase' -- the template takes the one its chain names again, or screen
 
 **template resource \<template\> \<cpu\> \<memory\> \<disk\>**
 :   The guest's resources: cpus, memory and the size of disk0 (the image): the template exists, the count and the sizes are valid; then the record '\<cpu\> \<memory\> \<disk\>'
@@ -261,8 +294,11 @@ exists and holds nothing.
 **template resource drop \<template\>**
 :   Remove the template's own resource record: the template exists, a resource is set; then 'template leaf erase'
 
-**template package add \<template\> \<package\>\|-**
-:   Add a package to the template's own list (idempotent); '-' reads names from stdin, one per line, each validated before anything is appended: rewrite to 'template package add stdin \<template\>', else to 'template package add entry \<template\> \<package\>'
+**template package add \<template\> \<package\>**
+:   Add a package to the template's own list (idempotent): rewrite to 'template package add entry \<template\> \<package\>'. Many at once: 'template package add stdin \<template\>'
+
+**template package add stdin \<template\>**
+:   Add the packages named on stdin, one per line, to the template's own list: every name is checked before the first is appended, so a bad line refuses them all
 
 **template package drop \<template\> \<package\>**
 :   Remove a package from the template's own list: the template exists, the package is listed there; then 'template line remove'
@@ -385,7 +421,7 @@ exists and holds nothing.
 :   The users resolved over the chain, each with its origin: the template exists; then 'template chain table'
 
 **template service add \<template\> \<kind\> \<variant\>**
-:   Add a host service the guest may use to the template's own list: the template exists, kind and variant are valid (display x\|rdp\|none, audio pulse\|sndio\|none, clipboard broker\|none, files view\|none, net \<switch\>, token none); then 'template line append'
+:   Add a host service the guest may use to the template's own list: the template exists, kind and variant are valid (display x\|rdp\|none, audio pulse\|sndio\|none, clipboard take\|give\|none -- a compartment's selection to the host and the host's to the compartment, each its own line, clipboard create, files view\|none, net \<switch\> (a switch record, switch add\>, token none, print cups\|none -- the guest prints through the host's cupsd on the gateway of its switch, image print write); then 'template line append'
 
 **template service drop \<template\> \<kind\> \<variant\>**
 :   Remove the service from the template's own list: the template exists, the entry is listed there; then 'template line remove'
@@ -396,14 +432,41 @@ exists and holds nothing.
 **template service show \<template\>**
 :   The services resolved over the chain, each with its origin: the template exists; then 'template chain table'
 
-**template forbid add \<template\> \<kind\> [\<argument\>]**
-:   Add what the guest must not reach to the template's own list -- the list the witness module proves: usb (no device passthrough), net \<cidr\> (the network), switch \<name\> (the vm-bhyve switch): the template exists, kind and argument are valid; then 'template line append'
+**template forbid add usb \<template\>**
+:   Add usb (no device passthrough) to what the guest must not reach, the template's own list the witness module proves: the template exists; then 'template line append'
 
-**template forbid drop \<template\> \<kind\> [\<argument\>]**
-:   Remove the entry from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+**template forbid add net \<template\> \<cidr\>**
+:   Add net \<cidr\> (the network) to what the guest must not reach, the template's own list the witness module proves: the template exists, the argument is a plain word; then 'template line append'
 
-**template forbid mask \<template\> \<kind\> [\<argument\>]**
-:   Hide an inherited entry in this template and below: the template exists, kind and argument are valid; then 'template line mask'
+**template forbid add switch \<template\> \<name\>**
+:   Add switch \<name\> (the vm-bhyve switch) to what the guest must not reach, the template's own list the witness module proves: the template exists, the argument is a plain word, the switch has a record; then 'template line append'
+
+**template forbid drop usb \<template\>**
+:   Remove the entry usb (no device passthrough) from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+
+**template forbid drop net \<template\> \<cidr\>**
+:   Remove the entry net \<cidr\> (the network) from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+
+**template forbid drop switch \<template\> \<name\>**
+:   Remove the entry switch \<name\> (the vm-bhyve switch) from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+
+**template forbid mask usb \<template\>**
+:   Hide the inherited entry usb (no device passthrough) in this template and below: the template exists; then 'template line mask'
+
+**template forbid mask net \<template\> \<cidr\>**
+:   Hide the inherited entry net \<cidr\> (the network) in this template and below: the template exists, the argument is a plain word; then 'template line mask'
+
+**template forbid mask switch \<template\> \<name\>**
+:   Hide the inherited entry switch \<name\> (the vm-bhyve switch) in this template and below: the template exists, the argument is a plain word; then 'template line mask'
+
+**template forbid unmask usb \<template\>**
+:   Take the mask on the entry usb (no device passthrough) back: the template exists, the line is masked here; then 'template line unmask'
+
+**template forbid unmask net \<template\> \<cidr\>**
+:   Take the mask on the entry net \<cidr\> (the network) back: the template exists, the argument is a plain word, the line is masked here; then 'template line unmask'
+
+**template forbid unmask switch \<template\> \<name\>**
+:   Take the mask on the entry switch \<name\> (the vm-bhyve switch) back: the template exists, the argument is a plain word, the line is masked here; then 'template line unmask'
 
 **template forbid show \<template\>**
 :   The forbidden list resolved over the chain, each with its origin: the template exists; then 'template chain table'
@@ -420,8 +483,20 @@ exists and holds nothing.
 **template data show \<template\>**
 :   The data disks resolved over the chain, each with its origin: the template exists; then 'template chain table'
 
+**template share add \<template\> \<name\> \<source\> \<path\>**
+:   Add a read-only share of the host to the template's own list: the directory \<source\> of the host (absolute, one dataset -- a 9p share does not cross into another), handed to the guest as a virtio-9p device of its own under the share name \<name\> and mounted read-only on \<path\> under the home of its view. The template exists, name, source and path are valid; then 'template line append'. 'guest start' carries the lines into the guest's configuration and fstab
+
+**template share drop \<template\> \<name\> \<source\> \<path\>**
+:   Remove the share from the template's own list: the template exists, the entry is listed there; then 'template line remove'
+
+**template share mask \<template\> \<name\> \<source\> \<path\>**
+:   Hide an inherited share in this template and below: the template exists, the entry is valid; then 'template line mask'
+
+**template share show \<template\>**
+:   The shares resolved over the chain, each with its origin: the template exists; then 'template chain table'
+
 **template session add \<template\> \<protocol\>**
-:   Add a session protocol the guest offers (rdp, ssh, x) to the template's own list: the template exists, the protocol is valid; then 'template line append'
+:   Add a session protocol the guest offers (console, rdp, ssh, x) to the template's own list: the template exists, the protocol is valid; then 'template line append'
 
 **template session drop \<template\> \<protocol\>**
 :   Remove the protocol from the template's own list: the template exists, the entry is listed there; then 'template line remove'
@@ -459,10 +534,10 @@ exists and holds nothing.
 **template service unmask \<template\> \<kind\> \<variant\>**
 :   Take a mask back: the template exists, kind and variant are valid, the line is masked here; then 'template line unmask'
 
-**template forbid unmask \<template\> \<kind\> [\<argument\>]**
-:   Take a mask back: the template exists, kind and argument are valid, the line is masked here; then 'template line unmask'
-
 **template data unmask \<template\> \<name\> \<size\> \<class\>**
+:   Take a mask back: the template exists, the entry is valid, the line is masked here; then 'template line unmask'
+
+**template share unmask \<template\> \<name\> \<source\> \<path\>**
 :   Take a mask back: the template exists, the entry is valid, the line is masked here; then 'template line unmask'
 
 **template session unmask \<template\> \<protocol\>**
@@ -522,6 +597,61 @@ exists and holds nothing.
 **template daemon show \<template\>**
 :   The daemon lines resolved over the chain, each with its origin: the template exists; then 'template chain table'
 
+**template log add \<template\> \<kind\> \<name\> \<value\>**
+:   Add a log source of the guest to the template's own list, under a name 'guest log show' filters by: 'include \<name\> \<path\>' is a file the guest writes (absolute, or relative to the home of the user who reads it over ssh), of which the last VM_BAKE_LOG_LINES lines are shown; 'source \<name\> \<command\>' is a plain command run in the guest whose output is shown -- for what is no file (a journal, the event log of Windows) or a snapshot that explains a log (sockstat): the template exists, the name is a word, the value is valid for its kind; then 'template line append'. Without any line a FreeBSD guest already shows /var/log/messages, /var/log/console.log, dmesg, /var/log/crash.log, /var/log/\<name\>.log of every daemon line and the host's vm-bhyve.log
+
+**template log drop \<template\> \<kind\> \<name\> \<value\>**
+:   Remove the log line from the template's own list: the template exists, the line is listed there (template log show prints it to copy); then 'template line remove'
+
+**template log mask \<template\> \<kind\> \<name\> \<value\>**
+:   Hide an inherited log line in this template and below: the template exists, name and value are valid for the kind; then 'template line mask'
+
+**template log unmask \<template\> \<kind\> \<name\> \<value\>**
+:   Take the mask off an inherited log line: the template exists, the mask is listed; then 'template line unmask'
+
+**template log show \<template\>**
+:   The log lines resolved over the chain, each with its origin: the template exists; then 'template chain table'. The lines a FreeBSD guest shows without any (messages, console, dmesg, crash, the daemons' logs, vm-bhyve.log) are not listed here, 'guest log list' names them
+
+**template app add \<template\> \<name\> \<protocol\>**
+:   Add an application the guest offers to the host to the template's own list, one without a program of its own: a name the user calls it by (a file name: letters, digits and ._@:+-) and the session protocol that opens it -- console and rdp as they are, ssh and xterm as a shell in the guest (x needs a program: 'template app add program'). The template exists, the name is valid and free over the chain (a child that wants a name differently masks the inherited line first), the protocol is one without a program; then 'template line append' with the line '\<name\> \<protocol\>'
+
+**template app add program \<template\> \<name\> \<protocol\> \<program\>**
+:   Add an application with a program that runs in the guest to the template's own list: the name, the session protocol that opens it (ssh, xterm, x) and the program line. The template exists, the name is valid and free over the chain, the protocol takes a program, the program is a plain program line ('template program valid'); then 'template line append' with the line '\<name\> \<protocol\> \<program\>'
+
+**template app drop \<template\> \<name\>**
+:   Remove the application of that name from the template's own list: the template exists, the name is valid; then 'template app drop line', which finds the own line of that name -- a name is taken once over the chain, so it says which line is meant
+
+**template app mask \<template\> \<name\> [\<protocol\>]**
+:   Hide the inherited application of that name in this template and below; a guest of this template no longer offers it, and the template may then add the name anew with another line. With the name alone the line the chain hands down is looked up and names the rest. With the protocol the exact line of an application without a program, as a dump replays it (a mask may outlive the line it hides): the template exists, name and protocol are valid; then 'template line mask'
+
+**template app unmask \<template\> \<name\>**
+:   Take the mask off the application of that name: the template exists, the name is valid; then 'template app unmask line', which finds the mask of that name here
+
+**template app show \<template\>**
+:   The applications resolved over the chain, each with its origin: the template exists; then 'template chain table'
+
+## Switches
+
+A switch is a record: 'switch add \<switch\> \<bridge\> \<gateway/prefix\>'
+names the host's bridge the guests of that switch ride on and the
+host's address on it, which is their gateway and resolver and says what
+network their addresses must lie in ('guest make' refuses an address
+outside it). A template points its guests at a switch with 'template
+service add \<template\> net \<switch\>'; a template without a net line
+takes VM_BAKE_GUEST_SWITCH. Two bridges, two switches: one for guests
+that talk to each other, one for guests that must not -- what passes
+between them is pf on the host. 'switch list' shows the records,
+'switch drop' removes one no template names.
+
+**switch add \<switch\> \<bridge\> \<gateway\>**
+:   Record a switch: the name a record name, the bridge a plain interface name, the gateway the host's address on the bridge with the prefix length (a.b.c.d/n); an identical re-add is a comment, a differing one is refused (switch drop first). The vm-bhyve switch itself is created when a guest or a bake needs it (switch ensure)
+
+**switch drop \<switch\>**
+:   Remove the record: it exists and no template names it (service net, forbid switch); the vm-bhyve switch and the bridge stay the host's
+
+**switch list**
+:   The switch records: name, bridge, gateway, created, and the templates naming each
+
 ## Images
 
 An image is a baked disk: the decisions of a template applied to a
@@ -560,13 +690,13 @@ create takes a lock under .tmp, seal drops it.
 :   Step 5, the seal: the image has a record and a digest, the bake lock is this image's; then the snapshot @image, the dataset readonly, the lock dropped
 
 **image drop \<image\>**
-:   Remove an image: it has a record; unmounted and detached on the host if it still is, its dataset destroyed (a guest cloned from it makes zfs refuse), the record removed, the bake lock dropped when it is this image's
+:   Remove an image: by where its disk hangs (read at generation time) rewrite to 'image drop builder' -- the builder guest VM_BAKE_BUILDER is running (vm-bhyve's run.lock) and its configuration names this image's disk0.img as disk1, the bake broke off in the builder and bhyve holds the disk open (zfs destroy: dataset is busy, 16.11.) -- or else to 'image drop host'
 
 **image prune**
 :   Drop every image no guest is made from: the image records and the image file of every guest record read at generation time; a sealed image (it has a digest) that no guest names gets its 'image drop' line, an open image (no digest: a bake under way, or one that died with the lock -- image lock drop, then image drop by name) is left with a note; every image in use is a comment
 
 **image builder use**
-:   Bake in the builder guest from now on: VM_BAKE_BAKE_IN=builder, and the content terminals (disk mount, keys, pkg base, repo, boot, pkg install, rc, user, view, root lock, doas, ssh, pkg report, disk unmount) pinned to 'ssh -p VM_BAKE_SSH_PORT -i \<key\> VM_BAKE_BUILDER_USER@VM_BAKE_BUILDER_ADDRESS doas sh' -- one setintp line each, so the pins are seen. Run it again after a pull that brings a new content terminal: it would sit on the profile's sudo sh, and every bake step checks the pins first (image check pins) and names the strays
+:   Bake in the builder guest from now on: VM_BAKE_BAKE_IN=builder, and the content terminals (disk mount, keys, pkg base, repo, boot, pkg install, rc, log, user, view, root lock, doas, ssh, pkg report, disk unmount) pinned to 'ssh -p VM_BAKE_SSH_PORT -i \<key\> VM_BAKE_BUILDER_USER@VM_BAKE_BUILDER_ADDRESS doas sh' -- one setintp line each, so the pins are seen. Run it again after a pull that brings a new content terminal: it would sit on the profile's sudo sh, and every bake step checks the pins first (image check pins) and names the strays
 
 **image builder leave**
 :   Bake on the host again: VM_BAKE_BAKE_IN=host, the content terminals' pins dropped (their profile defaults, sudo sh, apply) -- one unsetintp line each
@@ -589,20 +719,26 @@ create takes a lock under .tmp, seal drops it.
 **image record restore \<image\> \<template\> \<created\> \<digest\>**
 :   A record from a dump, the witness of an image baked elsewhere or before: the name valid; then 'image record compare' -- no record of that name here: placed; the same record: a comment; one that differs: an error. The record stands for an image that is NOT here (its dir is this host's VM_BAKE_IMAGE_DIR/\<image\>, empty until baked): 'image drop \<image\>' lets it go, 'image make \<template\> \<image\>' bakes it anew and the digest here says what it was
 
-**image make linux \<template\> \<version\>**
-:   Bake a Linux image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make linux from' -- a version is yours to choose (v1, v2, v20261107); two more spellings: the full name alone (image make linux img:\<template\>:\<version\>) and a name of its own (image make linux \<template\> \<version\> img:\<name\>:\<version\>)
+**image make debian \<template\> \<version\>**
+:   Bake a Debian image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make debian from' -- a version is yours to choose (v1, v2, v20261107); two more spellings: the full name alone (image make debian img:\<template\>:\<version\>) and a name of its own (image make debian \<template\> \<version\> img:\<name\>:\<version\>)
 
 **image firstboot \<image\>**
 :   Step 2 of the Linux bake, the first boot: the image has a record; then the seed of the bake written (image seed write), the throwaway guest VM_BAKE_FIRSTBOOT configured with the image's disk and the seed, linked where vm-bhyve looks, started, its console read until the first boot reports its packages (image firstboot report: a missing package ends the bake with an error naming it), waited for until its bhyve process is gone (cloud-init powers the guest off when it is done), its link and configuration removed again -- the guest exists for this one boot
 
 **image make openbsd \<template\> \<version\>**
-:   Bake an OpenBSD image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make openbsd from' -- the same three spellings as 'image make linux' (the full name alone, or a name of its own as third word)
+:   Bake an OpenBSD image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make openbsd from' -- the same three spellings as 'image make debian' (the full name alone, or a name of its own as third word)
 
 **image install \<image\>**
 :   Step 2 of the OpenBSD bake, the installation: the image has a record; then the response file (image response write) and the site set (image site write) rendered from the template and packed as site.iso (image site pack), the throwaway guest VM_BAKE_FIRSTBOOT configured with the image's disk and the site.iso (image firstboot conf), linked where vm-bhyve looks, run from the template's install ISO (guest install: the ISO rides along for this one run), its console typed into autoinstall(8) (image console drive), waited for until bhyve is gone (the installer reboots, the installed system adds the packages and powers off), its link and configuration removed again. The root acts (guest link write, guest install, image console drive, guest link drop) are pinned 'sudo sh'; sudo stamps its ticket when a command starts, so a console drive of ten minutes outlives the ticket and guest link drop asks for the PIN again (a bake on illyria failed there). One sudo for the whole batch instead: pin image_install to 'sudo -E sh -c "$VM_BAKE_BATCH_COMBINATOR_INTERPRETER"' (the engine runs a pin through eval, so the class default's name expands to its text, but a variable's text is split into words and its quotes stay letters -- the bare name broke the first one-sudo bake on illyria with 'Unterminated quoted string'; sh -c hands the text to a shell that parses it; -E keeps the environment vm-bake builds and is allowed because a sudoers ALL implies SETENV) and the acts that write the image's files (image_response_write, the five acts of image site write, image_site_files_place, image_site_pack, image_firstboot_conf_write, image_firstboot_conf_drop) to 'sudo -u \<user\> sh', which root runs without authentication -- one PIN at the start; the engine's traces and logs of that run are then root's
 
 **image make alpine \<template\> \<version\>**
-:   Bake an Alpine image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make alpine from' -- the same three spellings as 'image make linux' (the full name alone, or a name of its own as third word)
+:   Bake an Alpine image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make alpine from' -- the same three spellings as 'image make debian' (the full name alone, or a name of its own as third word)
+
+**image make windows \<template\> \<version\>**
+:   Bake a Windows image from the template under the version: the image is img:\<template\>:\<version\>, handed to 'image make windows from' -- the same three spellings as 'image make debian' (the full name alone, or a name of its own as third word)
+
+**image install unattend \<image\>**
+:   Step 2 of the Windows bake, the installation: the image has a record; then the answer file and the scripts rendered from the template (image unattend write) with the files of the template's file lines (image unattend files place), the medium written anew as install.iso (image unattend pack), the throwaway guest VM_BAKE_FIRSTBOOT configured with the image's disk (image firstboot conf), linked where vm-bhyve looks, run from the medium (guest install: it rides along for this one run), powered off at the installer's first reboot and started again from its disk (image firstboot restart), the first logon's report awaited on the console (image firstboot report: setup.ps1 writes on COM1), the power-off waited out (image firstboot gone), its link and configuration removed again. The root acts are pinned 'sudo sh'; one sudo for the whole batch pins image_install_unattend to 'sudo -E sh -c "$VM_BAKE_BATCH_COMBINATOR_INTERPRETER"' and the acts that write the image's files (the eleven acts of image unattend write, image_unattend_files_place, image_firstboot_conf_windows, image_firstboot_conf_drop) to 'sudo -u \<user\> sh', as 'image install' describes
 
 ## Dowry
 
@@ -615,7 +751,7 @@ keeps what it has made of it), 'overwrite' replaces it at every start.
 'guest start' places them before it hangs the overlays in.
 
 **dowry add \<dowry\> \<source\>**
-:   Keep an object in the database under a name: the name is a word, the source is there and readable; then the object copied into the database with its source and the date beside it. An existing dowry of that name is replaced, so this is also how a dowry is refreshed
+:   Keep an object in the database under a name: the name is a word, the source is there and readable; then the object copied into the database with its source and the date beside it, and every guest whose template hands this dowry out with 'copy overwrite' gets it placed into its view at once (guest dowry place overwrite), running or not -- the view is the host's dataset. An existing dowry of that name is replaced, so this is also how a dowry is refreshed; without the placing, a refreshed dowry reached a running guest only at its next start (dalmatia kept a CLAUDE.md of the 09.11. until the 17.11.)
 
 **dowry drop \<dowry\>**
 :   Throw a dowry out of the database: it is kept there; then the record removed. A template that still hands it out keeps its line -- 'guest start' then says the dowry is gone
@@ -649,8 +785,14 @@ a key named after the guest and makes it when it is missing.
 **hostkey drop \<name\>**
 :   Throw an ssh host key out of the database: it is kept there and no guest carries it ('guest hostkey drop \<guest\>' lets go first); then the record removed. A guest built again afterwards answers with a new identity, so every known_hosts that remembered it has to forget it
 
+**hostkey secret ensure**
+:   The private half of every ssh host key lies in the secret tree beside the database (.secret/\<database\>/hostkey/\<name\>/key), where no view of a guest reaches it: a tree under the earlier name (\<database\>.secret) is taken over first ('hostkey secret adopt'), then one 'hostkey secret move' per key whose private half still lies in its record (read at generation time; a database from before the secret tree); nothing to do is a comment line. 'environment init' ends with it, so a database moves its keys with the call every upgrade needs
+
 **hostkey list**
 :   List the ssh host keys of the database (one line each): name, fingerprint, created, and the guest that carries it (every guest record read here) or '-' for a free one
+
+**hostkey show \<name\>**
+:   The public half of one ssh host key, as one line '\<type\> \<key\>' and nothing else -- what a known_hosts line or another machine's list of admitted keys is made from; an unknown name is a note on stderr and no line
 
 **hostkey dump all**
 :   Every ssh host key record as replay lines, one 'hostkey dump record' per record, no records a comment -- the dump's witness of the keys (name, created); the keys themselves travel in the export bundle, not in the dump
@@ -663,25 +805,29 @@ a key named after the guest and makes it when it is missing.
 A guest is a sealed image put to work: 'guest make \<image\> \<guest\>
 \<address\>' clones the image's snapshot into VM_BAKE_GUEST_DIR/\<guest\>,
 renders the vm-bhyve configuration (UEFI, cpu and memory from the
-template, virtio disk and network on VM_BAKE_GUEST_SWITCH) and writes
+template, virtio disk and network on the template's switch) and writes
 hostname, address and resolver into the clone's rc.conf from the
-host, because no one is root inside. The switch is created on the
-bridge VM_BAKE_GUEST_BRIDGE when it is missing. 'guest start' and
+host, because no one is root inside. The switch is a record ('switch
+add'): the template's 'service net \<switch\>' names it, VM_BAKE_GUEST_SWITCH
+stands in without a net line, the address must lie in its network, and
+'switch ensure' creates it on the record's bridge. 'guest start' and
 'guest stop' wrap vm-bhyve; 'guest drop' destroys the clone.
 A guest whose template says 'service files view' has a view: the ZFS
-dataset VM_BAKE_VIEW_DIR/\<guest\> in the invoking user's home, which
+dataset VM_BAKE_VIEW_DIR/\<guest\> in the owner's home (vm-bake help, the topic Owner), which
 the guest mounts over virtio-9p as its whole home. There is one home,
 the host's; the guest writes its own things into its view, sees of the
 rest what the template's home lines allow ('guest start' hangs them in
 as nullfs overlays, ro or rw), and has its own clones of the host's
-repositories ('guest repo add'), which the host fetches back. The view
+repositories ('guest repo add'), which the host fetches back. A share
+line of the template hands it a directory of the host outside that home,
+read-only, as a 9p device of its own ('template share add'). The view
 survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 
 **guest make \<image\> \<guest\> \<address\>**
-:   Make a guest from a sealed image: the image has a record and a digest, the guest name is a record name and free, the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure) and every home path of the template there; then the switch ensured, the record, the view of the host's home when the template says so (kept across rebuilds), the clone of @image, the configuration, the network written into the clone, the template's home paths seeded into the users' homes (a guest with a view takes them as overlays at 'guest start' instead), the ssh host key the guest carries installed (a resource of the database under a name of its own, made under the guest's name when the record binds none), the host's unbound told the name
+:   Make a guest from a sealed image: the image has a record and a digest, the guest name is a record name and free, the address IPv4 with prefix and inside the network of the template's switch (its record), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure) and every home path of the template there; then the switch ensured, the record, the view of the host's home when the template says so (kept across rebuilds), the clone of @image, the configuration, the network written into the clone, the template's home paths seeded into the users' homes (a guest with a view takes them as overlays at 'guest start' instead), the ssh host key the guest carries installed (a resource of the database under a name of its own, made under the guest's name when the record binds none), the host's unbound told the name
 
 **guest start \<guest\>**
-:   Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) and every home path of its template is there; then the dowry of its template placed in its view, the overlays of the template hung in (a guest without a view: a note), the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo ensure' -- the clones its record lists made on its disk once it answers ssh
+:   Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) every home path of its template is there and its shares can be carried (guest check shares); then the dowry of its template placed in its view, the overlays of the template hung in and the scratch of its engine databases after them (a guest without a view: a note), the shares of its template written into its configuration and into the fstab of its clone, the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo ensure' -- the clones its record lists made on its disk once it answers ssh
 
 **guest stop \<guest\>**
 :   Stop the guest: it has a record; then 'guest repo hold' (its commits fetched into the host's repositories and the fetched mark written, while it still answers), 'vm stop' (ACPI shutdown), the wait until its bhyve process is gone, the vm instance released if one is left behind, and the overlays of its view let go
@@ -737,6 +883,12 @@ survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 **guest repo show \<guest\>**
 :   Act terminal (the invoking user, over ssh into the guest): the repositories recorded for the guest, one line each, then the clones on its disk under VM_BAKE_REPO_LOCAL with the branch their HEAD names (the file read, no git run in the guest's clone)
 
+**guest log list \<guest\>**
+:   The log sources of the guest with their origin, what 'guest log show' reads: the guest has a record; then 'guest log table'
+
+**guest log show \<guest\> [\<name\>]**
+:   Read the logs of the guest: one 'guest log show \<guest\> \<name\>' for every source 'guest log list' names, each under a line '# == \<name\> (\<kind\> \<value\>) =='. With \<name\> that source alone: the guest has a record and is running, the source is listed for it ('guest log listed'); then 'guest log read' -- the host's vm-bhyve.log read here, any other source over ssh into the guest
+
 **guest hostkey use \<guest\> \<hostkey\>**
 :   Hand an ssh host key of the database to a guest: the guest has a record, the key is kept, and no other guest carries it (a key answers for one guest only); then the binding written into the guest record. The key reaches the guest's /etc/ssh at the next 'guest make' -- a guest that is already built has to be built again to answer with it
 
@@ -763,6 +915,9 @@ survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 
 **guest data show \<guest\>**
 :   Act terminal (the invoking user): the data disks of the guest as the pool holds them -- the zvols and their snapshots under VM_BAKE_DIR/data/\<guest\> with size, space used and backup class, whether or not the guest still exists; none is a note
+
+**guest app list \<guest\>**
+:   The applications the guest offers to the host, each with its origin: the guest has a record; then 'guest app table' -- the lines of the family app of the template behind its image, resolved over the chain. One line per application: origin, name, protocol and, where there is one, the program. 'session create app \<guest\> \<name\>' prints the client script of each
 
 ## Export and import
 
@@ -808,25 +963,83 @@ A session is a client script, printed by 'session create', that the
 user keeps and runs: 'ssh' opens a shell in the guest or runs one
 program there (with a pseudo-terminal), 'xterm' does the same in a
 window of its own for a launcher without a terminal, and both take the
-word 'screen' after the program to put the ssh under screen -dR on the
-host (session \<program\>@\<guest\>: closed windows leave it detached,
-'screen -r' or the script again take it back); 'x' opens a Xephyr
-compartment on the host's display
-and runs one program of the guest inside it over ssh -X, so the
-program's windows never touch the host's own X server. The guest must
-list the service 'display x' in its template, which gives it xauth and
-X11Forwarding at bake time. The compartment takes VM_BAKE_XEPHYR_SCREEN
-and VM_BAKE_XEPHYR_DPI; its display number is the first free one from
-VM_BAKE_XEPHYR_FIRST, read at generation time.
+word 'screen' after the program to run it under screen -dR in the
+guest (session \<program\>@\<guest\>: a dropped ssh or a closed window
+leaves the program running there, 'screen -r' in the guest or the
+script again take it back; the template carries the package screen);
+'x' is the same rule for a program with windows: in the guest, under
+screen \<program\>@\<guest\>, xpra starts its own X server and the program
+on it; on the host the script opens a Xephyr compartment on the host's
+display and attaches xpra to the guest's server over ssh, so the
+program's windows appear in the compartment and never touch the host's
+own X server, and closing the compartment, the host's X session or the
+ssh leaves the program running in the guest -- the script again shows
+it. The guest must list the service 'display x' in its template (the
+template carries the package xpra; the host has xpra and xephyr). The
+compartment takes VM_BAKE_XEPHYR_SCREEN and VM_BAKE_XEPHYR_DPI; its
+display number is the one Xephyr takes itself when the script runs
+(-displayfd). 'console' attaches to the guest's serial console over
+vm-bhyve (every guest has one), 'rdp' opens the desktop of a Windows
+guest with VM_BAKE_RDP_CLIENT.
+Every 'session create' first checks that the guest's template lists
+the protocol (template session add; resolved over the chain), so the
+template hierarchy says which sessions a guest offers: console on the
+root of a family (every guest has a serial console), ssh on the
+template that brings sshd and the user (freebsd-dev), x on the one
+that brings the display service (freebsd-x); a child inherits them.
+A template may also name what a guest offers as applications (template
+app add: a name, the protocol, the program): 'guest app list' shows
+them, 'session create app \<guest\> \<name\>' prints the script of one.
+The compartment shares its display with xpra's client, a host process:
+nothing that runs on the host inside the compartment may ask for a
+host secret, so the manager VM_BAKE_XEPHYR_WM must be one that starts
+nothing of its own.
+xpra's client reads what the guest's server sends: both ends are told
+to carry the display and nothing else -- no file transfer, no file or
+URL opened at the other end, no printing, sound, webcam, tray or
+notifications.
 
-**session create ssh \<guest\> [\<program\>] [\<mux\>]**
-:   The terminal session: the guest has a record; then the script that opens ssh to \<guest\>.VM_BAKE_GUEST_DOMAIN on VM_BAKE_SSH_PORT with the host key's private counterpart -- a shell in the guest, or with \<program\> that program under a pseudo-terminal (ssh -t: claude or vi need one, and ssh grants none when handed a command), and with the word screen as \<mux\> the ssh under 'screen -dR -S \<program\>@\<guest\>' on the host (named after the last command of the program line and the target of a leading cd, so 'cd git/Infrastruktur && exec claude' is claude@\<guest\>:Infrastruktur -- one session per guest and repository): an existing session of that name is taken over instead of a second one started, a terminal closed by mistake leaves it detached ('screen -r', or the script again), and 'zombie kr' in ~/.screenrc keeps a window whose ssh failed, r retries. Printed, not run: keep it where you like, ~/bin say
+**clipboard create take \<guest\> \<program\>**
+:   The script that hands the selection of a compartment to the host, once per run: the guest has a record and its template lists the service 'clipboard take'; then the script (printed, not run). A compartment is its own X server and shares no selection with the host's display; this script is the only way out, and every run is one transfer -- put it into the window manager's menu or on a key. Text only, the primary selection (marked with the mouse, pasted with the middle button)
 
-**session create xterm \<guest\> [\<program\>] [\<mux\>]**
-:   The window session, for a launcher without a terminal (a window manager's menu): the guest has a record; then the script that opens an xterm of its own, titled after the guest or \<program\>@\<guest\>, with the ssh of 'session create ssh' with the same arguments as its command -- a shell, a program under ssh -t, or with the word screen as \<mux\> the program under 'screen -dR -S \<program\>@\<guest\>'. The window closes with its command; without screen that means a failed ssh vanishes before its message is read, with screen the session is the same one 'session create ssh \<guest\> \<program\> screen' makes: one script in ~/bin for a terminal, one in the launcher for a window, and the program wanders between them
+**clipboard create give \<guest\> \<program\>**
+:   The script that hands the host's selection to a compartment, once per run: the guest has a record and its template lists the service 'clipboard give'; then the script (printed, not run). The way in, as 'clipboard create take' is the way out; a template may list one direction without the other
+
+**session create ssh \<guest\>**
+:   The terminal session, a shell in the guest: the guest has a record and its template lists the session ssh (session check protocol); then the script that opens ssh to \<guest\>.VM_BAKE_GUEST_DOMAIN on VM_BAKE_SSH_PORT with the host key's private counterpart. A program instead of the shell is a word before the guest: 'session create ssh program \<guest\> \<program\>', or held in a multiplexer 'session create ssh screen\|tmux \<guest\> \<program\>'. Printed, not run: keep it where you like, ~/bin say
+
+**session create ssh program \<guest\> \<program\>**
+:   The terminal session with a program under a pseudo-terminal: the guest has a record and its template lists the session ssh; then the script ('session script ssh program') that opens a terminal ssh into the guest and runs the program in a login shell with the template's env lines, under a pseudo-terminal (ssh -t: claude or vi need one, and ssh grants none when handed a command); arguments given to the script go to the program. The program ends with its ssh
+
+**session create ssh screen \<guest\> \<program\>**
+:   The terminal session with a program held in screen: the guest has a record and its template lists the session ssh; then the script ('session script ssh screen') that opens a terminal ssh into the guest and runs the program in a login shell with the template's env lines, under 'screen -dR -S \<program\>@\<guest\>' in the guest (named after the last command of the program line and the target of a leading cd, so 'cd git/Infrastruktur && exec claude' is claude@\<guest\>:Infrastruktur -- one session per guest and repository): an existing session of that name is taken over instead of a second one started, and a dropped ssh or a window closed by mistake leaves the program running in the guest ('screen -r \<name\>' there, or the script again); the guest's template carries the package screen
+
+**session create ssh tmux \<guest\> \<program\>**
+:   The terminal session with a program held in tmux: the guest has a record and its template lists the session ssh; then the script ('session script ssh tmux') that opens a terminal ssh into the guest and runs the program in a login shell with the template's env lines, under 'tmux new-session -A -D -s \<program\>@\<guest\>' in the guest (the name as with screen, its dots and colons as underscores): an existing session of that name is taken over, and a dropped ssh or a window closed by mistake leaves the program running in the guest; the guest's template carries the package tmux
+
+**session create xterm \<guest\>**
+:   The window session, for a launcher without a terminal (a window manager's menu), a shell in the guest: the guest has a record and its template lists the session ssh; then the script that opens an xterm of its own, titled after the guest, with the ssh of 'session create ssh \<guest\>' as its command. The window closes with its command. A program instead of the shell is a word before the guest: 'session create xterm program \<guest\> \<program\>', or held in a multiplexer 'session create xterm screen\|tmux \<guest\> \<program\>'
+
+**session create xterm program \<guest\> \<program\>**
+:   The window session with a program under a pseudo-terminal: the guest has a record and its template lists the session ssh; then the script ('session script xterm program') that opens an xterm of its own, titled \<program\>@\<guest\>, ssh into the guest and runs the program in a login shell with the template's env lines, under a pseudo-terminal (ssh -t: claude or vi need one, and ssh grants none when handed a command); arguments given to the script go to the program. The program ends with its ssh
+
+**session create xterm screen \<guest\> \<program\>**
+:   The window session with a program held in screen: the guest has a record and its template lists the session ssh; then the script ('session script xterm screen') that opens an xterm of its own, titled \<program\>@\<guest\>, ssh into the guest and runs the program in a login shell with the template's env lines, under 'screen -dR -S \<program\>@\<guest\>' in the guest (named after the last command of the program line and the target of a leading cd, so 'cd git/Infrastruktur && exec claude' is claude@\<guest\>:Infrastruktur -- one session per guest and repository): an existing session of that name is taken over instead of a second one started, and a dropped ssh or a window closed by mistake leaves the program running in the guest ('screen -r \<name\>' there, or the script again); the guest's template carries the package screen
+
+**session create xterm tmux \<guest\> \<program\>**
+:   The window session with a program held in tmux: the guest has a record and its template lists the session ssh; then the script ('session script xterm tmux') that opens an xterm of its own, titled \<program\>@\<guest\>, ssh into the guest and runs the program in a login shell with the template's env lines, under 'tmux new-session -A -D -s \<program\>@\<guest\>' in the guest (the name as with screen, its dots and colons as underscores): an existing session of that name is taken over, and a dropped ssh or a window closed by mistake leaves the program running in the guest; the guest's template carries the package tmux
+
+**session create console \<guest\>**
+:   The serial console session: the guest has a record and its template lists the session console; then the script that attaches to the guest's console through vm-bhyve ('vm console', under sudo: the console device is root's) -- the loader, the kernel's messages and a panic appear here and nowhere else live; one reader at a time (the nmdm device has one B side), detach with ~. as cu(1) does
 
 **session create x \<guest\> \<program\>**
-:   The compartment session: the guest has a record and its template lists the service 'display x'; the first free display number from VM_BAKE_XEPHYR_FIRST is read at generation time; then the script that starts Xephyr on that display and runs the program in the guest over ssh -X into it (printed, not run)
+:   The compartment session: the guest has a record and its template lists the session x and the service 'display x'; then the script that opens a Xephyr compartment on the host's display and shows one program of the guest in it over xpra -- the program and its X server run in the guest under screen, the compartment attaches to them and may close and come back (printed, not run)
+
+**session create app \<guest\> \<name\> [\<workdir\>]**
+:   The session of an application the guest offers. The directory is optional: without it the command is itself with the home as the directory ('session create app \<guest\> \<name\> ~'). With it: the guest has a record, the directory is a plain path; then 'session app create', which reads the application's line from the template of the guest's image (template app add; resolved over the chain) and becomes the 'session create' of its protocol -- console and rdp as they are, ssh and xterm a shell or the program under the guest's multiplexer (template mux; screen unless the chain says tmux), x the program in a compartment. The script printed is the one that command prints, and its checks are that command's checks. A program under ssh or xterm starts in \<workdir\>, a path of the guest below the user's home, an absolute one, or ~ for the home itself; a directory the guest does not have is no error, the program starts in the home. The directory is an argument of the script's making and no part of the template, so one application yields a script per repository -- 'session create app dalmatia claude git/local/vpn-switch' beside the one for git/local/Infrastruktur, each with a session of its own (claude@dalmatia:vpn-switch; claude@dalmatia:~ without a directory), and no guest is rebuilt for it. A shell, console, rdp and x have no directory to start in and are what they are without one. 'guest app list \<guest\>' names what there is to ask for: one loop over the guests and their applications yields every script, to keep wherever the user likes
+
+**session create rdp \<guest\>**
+:   The desktop session of a Windows guest: the guest has a record; then the script that opens remote desktop to \<guest\>.VM_BAKE_GUEST_DOMAIN with VM_BAKE_RDP_CLIENT as the invoking user (the password is the user's own: C:\ProgramData\vmbake\password-\<user\> after the bake, read over ssh; net user \<user\> * changes it), the server's certificate taken on first sight, the window resizable, the clipboard shared. Printed, not run: keep it where you like
 
 # ENVIRONMENT
 
@@ -853,6 +1066,9 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_DIR**
 :   vm-bake's own dataset and directory: the datasets image/ (the sealed images), guest/ (the clones) and data/ (the data disks of the guests: zvols that outlive their guests, template data add), and the directory distfiles/ for what comes from outside, by kind: image/ (VM images), pkg/ (package files), later deb/, rpm/, port/. Made once by root and delegated to the invoking user: zfs create \<pool\>/.../vm-bake, chown \<user\> on its mount point, zfs allow \<user\> create,mount,snapshot,clone,destroy,readonly,volsize,userprop on it, sysctl vfs.usermount=1 -- then every ZFS act of vm-bake runs without root. vm-bhyve keeps its own directory (VM_BAKE_VM_DIR).
 
+**VM_BAKE_DISTFILES**
+:   The directory of everything a bake fetches from outside, under VM_BAKE_DIR as distfiles is in FreeBSD: VM_BAKE_IMAGE_CACHE (image/) and VM_BAKE_PKG_DIR (pkg/) lie in it, and the bake hangs it onto /var/cache/pkg of the image for its run (image cache mount: nullfs on the host, the virtio-9p share distfiles in the builder), so pkg keeps every package it fetches here in its own layout and a bake that breaks off or is dropped costs no package twice; 'image pkg install' runs no pkg clean any more. Decided 31.10.2026 (same cache as the host), built 14.11. after three bakes had fetched texlive-docs from zero each.
+
 **VM_BAKE_DNS_FILE**
 :   The unbound include file vm-bake owns: rendered from the guest records by guest dns write (guest make, guest drop), one local-data and one local-data-ptr per guest, then local_unbound reloaded. local_unbound includes conf.d/*.conf.
 
@@ -863,10 +1079,7 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 :   Name of the throwaway guest a Linux bake boots once (image firstboot): a vm-bhyve configuration under VM_BAKE_GUEST_DIR/\<name\> that points at the image's disk0.img and seed.iso, linked into VM_BAKE_VM_DIR for the boot and removed after it. No record, no dataset, no clone: the guest exists for the minutes cloud-init needs.
 
 **VM_BAKE_FIRSTBOOT_ADDRESS**
-:   Address (with prefix length) of the throwaway guest VM_BAKE_FIRSTBOOT during a Linux bake: the seed's network-config sets it static on the MAC 58:9c:fc:\<octets 2-4\>, gateway and nameserver VM_BAKE_GUEST_GATEWAY -- the switch has no DHCP, and apt needs the way out during the first boot. Free in the guests' network, never a guest's own address.
-
-**VM_BAKE_GUEST_BRIDGE**
-:   The existing bridge interface the switch attaches to; the host's pf rules and its address on it (VM_BAKE_GUEST_GATEWAY) are the guests' network policy.
+:   Address (with prefix length) of the throwaway guest VM_BAKE_FIRSTBOOT during a Linux bake: the seed's network-config sets it static on the MAC 58:9c:fc:\<octets 2-4\>, gateway and nameserver from the record of the template's switch (service net, else VM_BAKE_GUEST_SWITCH) -- the switch has no DHCP, and apt needs the way out during the first boot. Free in the network of that switch, never a guest's own address.
 
 **VM_BAKE_GUEST_DIR**
 :   Dataset of vm-bake's guests: a guest is the clone VM_BAKE_GUEST_DIR/\<guest\> with disk0.img and \<guest\>.conf inside, linked into vm-bhyve's vm_dir. Created by image tree ensure.
@@ -874,14 +1087,11 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_GUEST_DOMAIN**
 :   The domain the guests' names live in: a guest \<name\> is \<name\>.\<domain\> for the host and for every guest (their resolver is the host).
 
-**VM_BAKE_GUEST_GATEWAY**
-:   The host's address on the bridge: default router and resolver of every guest (guest network write).
-
 **VM_BAKE_GUEST_SWITCH**
-:   Name of the vm-bhyve switch the guests hang on; created as a manual switch on VM_BAKE_GUEST_BRIDGE when missing (guest switch ensure).
+:   The switch of a template without a 'service net \<switch\>' line (the builder, a bake's first boot, a guest of a plain template): the name of a switch record (switch add \<switch\> \<bridge\> \<gateway/prefix\>), which gives bridge, gateway and resolver. A template that names its own switch overrides it over the chain.
 
 **VM_BAKE_HOST_KEY**
-:   Public key file written into authorized_keys of every user of an image (image user make); a leading ~/ is the invoking user's home. The guests know no password, this key is the only way in. Point it at a key made for the guests (setenv VM_BAKE_HOST_KEY \<path\>) -- a FIDO2 key here means PIN and touch at every login.
+:   Public key file written into authorized_keys of every user of an image (image user make); a leading ~/ is the invoking user's home. The guests know no password, this key is the only way in. One key per line, as in authorized_keys (comments with #): every line is a key of every user, nothing else belongs in the file (image check users refuses a stray line). Point it at a key made for the guests (setenv VM_BAKE_HOST_KEY \<path\>) -- a FIDO2 key here means PIN and touch at every login.
 
 **VM_BAKE_IMAGE_CACHE**
 :   Directory the FreeBSD VM images of base kind image are fetched into (image fetch), kept across bakes, the invoking user's, made by image tree ensure. Lives under VM_BAKE_DIR/distfiles with the other kinds of files that come from outside (pkg; deb, rpm, port as their families arrive).
@@ -913,6 +1123,9 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_INTERPRETER_help_manual_title**
 :   Interpreter for `help manual title` -- one part of the manual as TEXT
 
+**VM_BAKE_LOG_LINES**
+:   How many lines of each included log file 'guest log show' reads (tail -n); a source's command prints what it prints.
+
 **VM_BAKE_LOG_ROTATE_FILE**
 :   The newsyslog include file vm-bake owns (guest log rotate ensure writes it): the rotation of every guest s logs, by shell pattern over VM_BAKE_GUEST_DIR, so a guest that comes later needs no entry. /etc/newsyslog.conf reads this directory by default. The file belongs to vm-bake and is written anew at every guest make -- change the numbers through VM_BAKE_LOG_ROTATE_KEEP and VM_BAKE_LOG_ROTATE_SIZE, not by hand.
 
@@ -922,11 +1135,26 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_LOG_ROTATE_SIZE**
 :   The size in KB at which newsyslog rotates a guest log (guest log rotate ensure). A guest that says nothing never reaches it; one that repeats a bhyve message (the ps2 mouse line, say) rotates instead of growing without end.
 
+**VM_BAKE_PKG_DEBUG_LEVEL**
+:   pkg's DEBUG_LEVEL for 'image pkg install' (0 to 4). What pkg says during the install -- every try with its time, the progress, the error lines -- lands in /var/log/vm-bake/pkg-install.log where the install runs, the builder or the host; level 1 adds pkg's own account of each fetch (the URL, the options, a resume), for a bake whose fetches break off. 0 is the quiet default. The builder's log: vm-bake guest log show \<builder\> pkg-install.
+
 **VM_BAKE_PKG_DIR**
 :   Directory of package files a template may list with template pkgfile add: .pkg files of the host's ABI you put there yourself (a package another host fetched from the signed repository, a package you built), the invoking user's, made by image tree ensure. The bake stages them into the image and installs them with pkg add; their dependencies come from the repositories.
 
+**VM_BAKE_PKG_FETCH_TIMEOUT**
+:   pkg's FETCH_TIMEOUT in seconds for the packages of a bake (image pkg install). pkg 2.9 (libfetch) uses it as the connect timeout and as the stall watch: a fetch that stays under 2 KB/s for this long is abandoned (fetch_libfetch.c, fetchSpeedLimit/fetchSpeedTime), the size of the file plays no part. pkg's default of 30 ended a 2.8 GB texlive-docs after 600 MB on a slow uplink on 13.11.2026; five minutes rides out a short stall, and a connection that is dead costs five minutes, not an hour, before the next try of VM_BAKE_PKG_INSTALL_TRIES takes over from the cache.
+
+**VM_BAKE_PKG_INSTALL_PAUSE**
+:   Seconds 'image pkg install' waits between two tries. A fetch that broke off usually broke because the uplink was gone, and a try that starts into the same outage is spent in seconds: on 13.11.2026 the third try of a bake died on 'Transient resolver failure' for every catalogue right after the second had lost its connection. Five minutes ride out a short outage; the tries are VM_BAKE_PKG_INSTALL_TRIES, the stall watch VM_BAKE_PKG_FETCH_TIMEOUT.
+
+**VM_BAKE_PKG_INSTALL_TRIES**
+:   How often 'image pkg install' runs pkg install before the bake fails. A try that breaks off in a fetch leaves every package fetched so far in the image's cache, and the next try takes them from there, so a transient fetch error costs one package, not the bake. A template that names a package the repository does not have fails in every try alike, in seconds.
+
 **VM_BAKE_PORTS_BRANCH**
 :   Branch of the ports tree the builder clones for image port build: main matches the repository branch latest, a quarter (2026Q4) matches quarterly; keep it in step with the host's repository configuration, the packages the ports pull as dependencies come from there.
+
+**VM_BAKE_RDP_CLIENT**
+:   Remote desktop client 'session create rdp' puts into the session script of a Windows guest: xfreerdp3 of net/freerdp3 on the host, called with /v:\<guest\>.\<domain\> /u:\<user\> /cert:tofu /dynamic-resolution +clipboard.
 
 **VM_BAKE_REPO_LOCAL**
 :   The clones' directory under the guest's home: the one place in the view that is NOT the view but the guest's own disk -- the image hangs /var/git there (image view write, a nullfs line in fstab), 'guest view mount' makes the mount point, and 'guest repo add' clones into it over ssh. git writes its objects there, which p9fs cannot take (it refuses to create a read-only file for writing). What lies there goes with the disk: 'guest stop' fetches it first (guest repo hold), 'guest drop' refuses without that mark, and 'guest start' clones what the record lists again (guest repo ensure). A path relative to the home.
@@ -937,6 +1165,9 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_SSH_PORT**
 :   Port sshd listens on in every guest baked from here (image ssh write). 2222 because the host's pf passes TCP from the host into the guest network only on its service ports (br0_services in /etc/pf.conf), and 22 is not among them; change it together with pf.
 
+**VM_BAKE_SWAP_SIZE**
+:   Size of the swap partition image disk partition adds to a release bake (gpart -s): the dump device of every guest of the image (dumpdev=AUTO), so a panic leaves a minidump in /var/crash and a line in /var/log/crash.log -- large enough for a minidump of the template's memory (a few hundred MB for 4G).
+
 **VM_BAKE_VIEW_DIR**
 :   The guests' views of the invoking user's home: VM_BAKE_VIEW_DIR/\<guest\> is one ZFS dataset per guest, which the guest mounts over virtio-9p as the whole home of its host-uid user when its template says 'service files view'. A leading ~/ is the invoking user's home. 'guest view tree ensure' makes the datasets that carry the views, once per host: beside the dataset that carries the home, under its parent, with this path below the home as the dataset path, slash for slash -- \<parent\>/vm-bake/guest for ~/vm-bake/guest; the head of that path carries the mount point, everything below inherits it, and 'guest view ensure' then creates \<parent\>/vm-bake/guest/\<guest\>. A view is a dataset of its own and therefore NOT in the snapshots of the home's dataset: a backup has to take the parent recursively. What the guest writes there (its dotfiles, the state of its tools) lies in the home -- its clones do not, they lie on its disk under VM_BAKE_REPO_LOCAL, because git cannot write its objects on p9fs; what it may see of the rest of the home is the template's home list, hung into the view by 'guest start' as nullfs overlays and let go by 'guest stop'.
 
@@ -946,6 +1177,24 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_VM_DIR**
 :   vm-bhyve's vm_dir (rc.conf: vm_dir=zfs:\<dataset\>): its own guests live there; a guest of vm-bake appears there as the link \<name\> -\> VM_BAKE_GUEST_DIR/\<name\> (guest link write), so vm-bhyve finds it and the listing shows who manages what.
 
+**VM_BAKE_WINDOWS_EDITION**
+:   Name of the image inside install.wim that a Windows bake installs (image unattend answer write: /IMAGE/NAME): Windows 11 Pro, Windows 11 Enterprise, Windows 10 Pro -- what the medium carries, dism /Get-WimInfo lists them.
+
+**VM_BAKE_WINDOWS_KEY**
+:   Product key autounattend.xml hands Setup to pick the edition VM_BAKE_WINDOWS_EDITION; Microsoft's generic key of that edition (the one for Pro here) picks and activates nothing -- activation is the guest's business afterwards (slmgr /ipk with a key of your own, or a digital licence).
+
+**VM_BAKE_WINDOWS_KEYBOARD**
+:   Input locale of a Windows bake, \<language id\>:\<keyboard layout id\>: 0407:00000407 is German, 0409:00000409 US English, 0807:00000807 Swiss German.
+
+**VM_BAKE_WINDOWS_LANGUAGE**
+:   Language of Setup and the desktop of a Windows bake (UILanguage): the language the install medium carries, Setup fails on another.
+
+**VM_BAKE_WINDOWS_LOCALE**
+:   System and user locale of a Windows bake (formats, sort order) -- independent of the language.
+
+**VM_BAKE_WINDOWS_TIMEZONE**
+:   Timezone of a Windows bake by its Windows name (tzutil /l lists them): W. Europe Standard Time is Berlin. The clock itself runs in UTC (RealTimeIsUniversal), as vm-bhyve hands it over.
+
 **VM_BAKE_XCURSOR_SIZE**
 :   Cursor size in a Xephyr compartment, in pixels (Xcursor.size in the compartment's resources, read by GTK and Electron programs of the guest); 48 suits a 240 dpi compartment.
 
@@ -953,16 +1202,13 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 :   Cursor theme the compartment's X server draws (XCURSOR_THEME for Xephyr; themes from the host's xcursor-themes: redglass, whiteglass, handhelds). The guest's programs name their theme through the template's env list (template env add \<t\> XCURSOR_THEME redglass) and the package xcursor-themes in the guest.
 
 **VM_BAKE_XEPHYR_DPI**
-:   DPI a Xephyr compartment reports to the guest's program (session create x); raise it for a HiDPI host display.
-
-**VM_BAKE_XEPHYR_FIRST**
-:   Lowest X display number a compartment may take; session create x reads /tmp/.X11-unix at generation time and takes the first free number from here.
+:   DPI a Xephyr compartment reports to the guest's program (session create x); raise it for a HiDPI host display. One program alone: setenv VM_BAKE_XEPHYR_DPI_\<program\> \<dpi\> (the program's name as session create x takes it, every character outside A-Z a-z 0-9 an underscore), then create its session script again.
 
 **VM_BAKE_XEPHYR_SCREEN**
-:   Size of a Xephyr compartment (session create x): WIDTHxHEIGHT; the compartment is resizeable afterwards.
+:   Size of a Xephyr compartment (session create x): WIDTHxHEIGHT; the compartment is resizeable afterwards. One program alone: setenv VM_BAKE_XEPHYR_SCREEN_\<program\> \<WIDTHxHEIGHT\>, then create its session script again.
 
 **VM_BAKE_XEPHYR_WM**
-:   Window manager started inside a Xephyr compartment (session create x), on the host, so the guest's program gets a manager that gives every window the whole compartment; ratpoison does exactly that (host package ratpoison). The word none: no window manager, programs keep their start size.
+:   Window manager started inside a Xephyr compartment (session create x), on the host, so the guest's program gets a manager that gives every window the whole compartment; ratpoison does exactly that (host package ratpoison). The word none: no window manager, programs keep their start size. The manager must start nothing of its own -- no locker, no panel, no autostart: it is a host process on a display it shares with the guest's program, and X does not separate the clients of one display, so a locker there asks for the host's password in front of the guest (NsCDE starts xscreensaver and did exactly that, 17.11.; it is no compartment manager). The manager runs in a process group of its own and dies with the compartment, children included.
 
 # FILES
 

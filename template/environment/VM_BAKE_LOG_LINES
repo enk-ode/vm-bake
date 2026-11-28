@@ -1,0 +1,2 @@
+50
+# @summary How many lines of each included log file 'guest log show' reads (tail -n); a source's command prints what it prints.

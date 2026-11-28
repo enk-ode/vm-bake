@@ -18,8 +18,8 @@ at the active one. The engine's bootstrap creates it; the root template
 ## The chain
 
 A template inherits from its parent: scalars (base, bake, firmware,
-resource) from the nearest ancestor that sets them, lists (package, rc,
-user, service, forbid, data, session) as the union of the chain minus the
+resource, mux) from the nearest ancestor that sets them, lists (package, rc,
+user, service, forbid, data, session, app) as the union of the chain minus the
 masks. The words of an enum stand before the template (`bake chroot
 <template>`, `firmware uefi <template>`, `base release <template> ...`),
 the way the engine dispatches: a word it does not know falls to the error
@@ -37,17 +37,18 @@ line.
     vm-bake template add freebsd-dev freebsd-15.1
     vm-bake template resource freebsd-dev 8 32G 64G
     vm-bake template topology freebsd-dev 1 8 1
-    printf 'vscode\nclaude-code\n' | vm-bake template package add freebsd-dev -
+    printf 'vscode\nclaude-code\n' | vm-bake template package add stdin freebsd-dev
     vm-bake template rc add freebsd-dev linux_enable YES
     vm-bake template rc add freebsd-dev sshd_enable YES
     vm-bake template user add freebsd-dev brj host
     vm-bake template service add freebsd-dev display x
     vm-bake template service add freebsd-dev audio pulse
-    vm-bake template service add freebsd-dev clipboard broker
+    vm-bake template service add freebsd-dev clipboard take
+    vm-bake template service add freebsd-dev clipboard give
     vm-bake template service add freebsd-dev net dev
     vm-bake template data add freebsd-dev home 64G proton
-    vm-bake template forbid add freebsd-dev net 192.168.1.0/24
-    vm-bake template forbid add freebsd-dev usb
+    vm-bake template forbid add net freebsd-dev 192.0.2.0/24
+    vm-bake template forbid add usb freebsd-dev
     vm-bake template session add freebsd-dev ssh
     vm-bake template session add freebsd-dev x
     vm-bake template show freebsd-dev
@@ -173,7 +174,7 @@ pinned to `sudo sh`; sudo asks once per terminal within its timeout. Three
 variables shape the bake: `VM_BAKE_IMAGE_DIR` (default `/data/vm/vm-bake/image`; vm-bake's datasets live under `VM_BAKE_DIR`, vm-bhyve's vm_dir is `VM_BAKE_VM_DIR`, where every vm-bake guest appears as a link),
 `VM_BAKE_SSH_PORT` (default 2222, the port the host's pf passes into the
 guest network) and `VM_BAKE_HOST_KEY` (the public key every user of the
-image gets; the guests know no password). Each step shows its plan under
+image gets, one key per line as in authorized_keys; the guests know no password). Each step shows its plan under
 `vm-bake setintp image_create cat` (the pin of that batch, never the class
 batch: pinned to cat it silences setenv and unsetenv too), each act its shell
 under `vm-bake setintp image_pkg_base cat`; `unsetintp` takes a pin back. A
@@ -210,7 +211,7 @@ template's sha256, written, grown, relabelled), baked on the host:
 
 A template that lists `doas` gives its users doas without a password; that
 is how the builder's user escalates. `image builder use` sets
-`VM_BAKE_BAKE_IN=builder` and pins the twenty-two content terminals to
+`VM_BAKE_BAKE_IN=builder` and pins the twenty-three content terminals to
 `ssh ... doas sh`, one setintp line each; `image builder leave` takes them
 back. The emissions are the same on both sides: the interpreter decides
 where they run.
@@ -219,12 +220,25 @@ terminal: until then it sits on the profile's `sudo sh` and would act on
 the host, where the image is not mounted. Every bake step checks the pins
 first (`image check pins`) and stops with the strays named.
 
+What pkg says during `image pkg install` -- every try under a header with
+time, image and try number, then the progress and the error lines -- is
+kept in `/var/log/vm-bake/pkg-install.log` where the install runs, the
+builder or the host. For the builder the source is implied, no template
+line needed:
+
+    vm-bake guest log show bake pkg-install
+
+A bake whose fetches break off gets `VM_BAKE_PKG_DEBUG_LEVEL` set to 1 for
+the next run: pkg then writes its own account of each fetch into that log
+(the URL, the options, a resume). The break-off line of the bake names the
+place to read.
+
 ## The guest
 
 A guest is a clone of the image's snapshot `@image` under
 `VM_BAKE_GUEST_DIR/<guest>`, with a rendered vm-bhyve configuration (UEFI,
 cpu and memory from the template, the topology, virtio disk and network
-on `VM_BAKE_GUEST_SWITCH`, the 9p share when the template has a view) and
+on the template's switch (`service net <switch>`, a `switch add` record; without a net line `VM_BAKE_GUEST_SWITCH`), the 9p share when the template has a view) and
 a link where vm-bhyve looks for it. The host writes what the guest needs
 before its first start, because no one is root inside: a FreeBSD guest
 gets hostname, address and resolver into its rc.conf and its ssh host key
@@ -235,7 +249,7 @@ gets the same as a seed CD its image reads at every boot.
     vm-bake guest start dalmatia
     vm-bake guest list
     vm-bake guest show dalmatia
-    ssh -p 2222 brj@dalmatia.local
+    ssh -i <key> -p 2222 brj@dalmatia.local   # <key>: the private half of VM_BAKE_HOST_KEY
     vm-bake guest stop dalmatia
 
 `guest make` is content with an ssh host key named after the guest and
@@ -274,27 +288,128 @@ bug: it is fixed in the code, baked and made again, never patched by hand.
 ## The session
 
 A session is a client script, printed by `session create`, kept wherever you
-like. `ssh` opens a terminal in the guest, `x` opens a Xephyr compartment on
-the host's display and runs one program of the guest inside it over
-`ssh -X`, so the program's windows never touch the host's own X server:
+like. `ssh` opens a terminal in the guest, `console` the guest's serial
+console through vm-bhyve (`sudo vm console`: the loader, the kernel and a
+panic speak there and nowhere else; one reader at a time), `x` shows one
+program of the guest in a Xephyr compartment on the host's display. Every
+session follows the same rule, `ssh -> screen -> program`: the program runs
+in the guest under a screen session named `<program>@<guest>`, the host only
+looks at it, and a dropped connection, a closed window or the end of the
+host's X session leave the program running where it is -- the script again
+takes it back.
 
     vm-bake template add freebsd-x freebsd-dev
     vm-bake template service add freebsd-x display x
-    vm-bake template package add freebsd-x xauth
+    vm-bake template package add freebsd-x xpra
     vm-bake template package add freebsd-x intellij
     vm-bake image make freebsd freebsd-x v1
     vm-bake guest make img:freebsd-x:v1 xenia 172.16.100.102/24
     vm-bake session create ssh xenia > ~/bin/xenia && chmod +x ~/bin/xenia
+    vm-bake session create ssh screen xenia claude > ~/bin/claude@xenia && chmod +x ~/bin/claude@xenia
+    vm-bake session create console xenia > ~/bin/console@xenia && chmod +x ~/bin/console@xenia
     vm-bake session create x xenia idea > ~/bin/xenia-idea && chmod +x ~/bin/xenia-idea
 
-The service `display x` gives the image `X11Forwarding yes` in sshd at bake
-time; the template lists `xauth` itself. The host needs the package
+For `x` the guest runs its own X server: in the screen session `idea@xenia`
+xpra starts an Xvfb and the program on it (`xpra start --daemon=no
+--session-name=idea --start-child=idea --exit-with-children=yes`), and the
+host attaches to that server over ssh (`xpra attach ssh://brj@xenia:2222/idea`,
+the name resolved in the guest against the live servers) with the client
+drawing into the compartment. The program never touches the host's X server,
+not even by forwarding: sshd in the guest grants no X11Forwarding. The
+service `display x` says the guest shows programs this way; the template
+carries the package `xpra` (on FreeBSD it brings Xvfb and xauth; Debian takes
+xpra from xpra.org's repository with `template source add`, Alpine from
+community, both with `xvfb`); the host needs the packages `xpra` and
 `xephyr`. The compartment takes `VM_BAKE_XEPHYR_SCREEN` and
-`VM_BAKE_XEPHYR_DPI`; its display number is the first free one from
-`VM_BAKE_XEPHYR_FIRST`, read when the script is made. A separate X server
-per compartment is the isolation: the guest's program sees only its
-Xephyr, and the clipboard between host and compartment is the broker
-service still to come.
+`VM_BAKE_XEPHYR_DPI` (xpra's server reports the same dpi to the program);
+its display number is the one Xephyr takes itself when the script runs
+(`-displayfd`). Inside it `VM_BAKE_XEPHYR_WM` (ratpoison) gives every window the
+whole compartment; the manager must start nothing of its own, since it shares
+the display with xpra's client. A separate X server per compartment is the
+isolation: a compartment shares no selection with the host's display. Text
+crosses only when you say so, one transfer per call and each direction its
+own script, which the template must allow (service clipboard take|give):
+
+    vm-bake clipboard create take raetia thunderbird > ~/.wmx/commands/Guest/raetia/copy
+    vm-bake clipboard create give raetia thunderbird > ~/.wmx/commands/Guest/raetia/paste
+
+Mark with the mouse, run the script from the menu or a key, paste with the
+middle button. The scripts need xclip on the host.
+
+The compartment keeps the keymap of the host display: the script copies it
+in with xkbcomp once Xephyr answers, so AltGr and the layout are the ones you
+type on (Xephyr alone starts with a US map). Closing the compartment ends the
+attach and nothing else; the program ending ends xpra (`--exit-with-children`)
+and with it the screen, and the compartment closes. `screen -r idea@xenia`
+in the guest shows xpra's log. The script logs into
+`~/.vm-bake/db/.log/session/<guest>/<program>.log`, the window manager beside
+it in `<program>.wm.log`; the traces of vm-bake itself lie under
+`~/.vm-bake/db/.log/vm-bake/host/<date>/`.
+
+## Applications
+
+What a guest offers to the host can be written down once, at the template:
+a name, the session protocol, and for a program the program line.
+
+    vm-bake template app add freebsd console console
+    vm-bake template app add freebsd-dev sh ssh
+    vm-bake template app add program freebsd-dev claude xterm claude
+    vm-bake template app add program freebsd-x idea x idea
+    vm-bake template app show freebsd-x
+
+Put a line on the first template of the chain that can carry it: `console`
+on the root of a family, a shell where sshd and the user come in, a program
+on the template that brings its package. Every template below inherits it,
+so a guest offers exactly what its chain brings. A name is taken once over
+the chain; a child that wants it differently masks the inherited line and
+adds its own. Because the name says which line is meant, `drop`, `mask`
+and `unmask` take the template and the name alone:
+
+    vm-bake template app mask thunderbird claude
+    vm-bake template app drop freebsd-dev claude
+
+    vm-bake guest app list xenia
+    vm-bake session create app xenia idea > ~/bin/idea@xenia && chmod +x ~/bin/idea@xenia
+
+`guest app list` prints one line per application, origin first, then name,
+protocol and program. `session create app` prints the script `session
+create` prints for that line: `console` and `rdp` as they are, `ssh` and
+`xterm` a shell or the program under the guest's multiplexer, `x` the
+program in a compartment.
+
+A program in a terminal can be given the directory it starts in. The
+directory is an argument of the script, not a line of the template: one
+application yields one script per repository, each with a session of its
+own, and no guest is rebuilt to move from one to the next:
+
+    vm-bake session create app dalmatia claude git/local/Infrastruktur > ~/bin/claude@dalmatia
+    vm-bake session create app dalmatia claude git/local/vpn-switch > ~/bin/claude-vpn-switch@dalmatia
+
+The sessions are `claude@dalmatia:Infrastruktur` and
+`claude@dalmatia:vpn-switch`. The path is one below the user's home in the
+guest, or an absolute one. Without a directory the command is itself with
+`~`, the home; a directory the guest does not have is no error either, the
+program starts in the home.
+
+The multiplexer is what keeps a program alive in the guest when the window
+or the ssh is gone. It is screen unless a template of the chain says tmux;
+the nearest template that names one wins, and the template carries the
+package:
+
+    vm-bake template mux tmux openbsd
+    vm-bake template mux screen freebsd
+    vm-bake template mux drop freebsd
+
+A tmux session is named like a screen session, with an underscore where the
+name would carry a colon or a dot. vm-bake only prints; where the scripts are kept is yours. One
+loop yields them all:
+
+    for g in $(vm-bake guest list | sed -n 's/^#   //p' | awk '{ print $1 }'); do
+        mkdir -p ~/apps/$g
+        for a in $(vm-bake guest app list $g | sed -n 's/^#   //p' | awk '$1 != "(none)" { print $2 }'); do
+            vm-bake session create app $g $a > ~/apps/$g/$a && chmod +x ~/apps/$g/$a
+        done
+    done
 
 ## Package files and ports
 
@@ -352,6 +467,11 @@ carry the same -- the binding is refused when another guest has it. That is
 why the identity outlives the guest: `guest drop` removes the record and
 the clone, the key stays, and the guest built again under that name answers
 with the same fingerprint, so the host's known_hosts keeps its word.
+The record holds the public half; the private half lies beside the
+database, in `.secret/<database>/hostkey/<name>/key`, where no view of a
+guest reaches it -- `template home add` refuses a path that holds that
+tree or lies in it. A database from before the secret tree moves its keys
+with `environment init` (`hostkey secret ensure`).
 `guest make` is content with a key named after the guest and makes it when
 it is missing; `guest hostkey drop <guest>` lets go of one, `hostkey drop
 <name>` throws it out once no guest carries it.
@@ -400,6 +520,27 @@ them.
     vm-bake guest start dalmatia
     vm-bake guest view drop dalmatia        # the view and everything in it
 
+## The printer
+
+The host owns the printer and prints for its guests: its cupsd listens on
+the gateway of each switch and allows the guests' network. A template that
+says `service print cups` gives every image of its chain a cups
+`client.conf` with `ServerName <gateway>:631` -- the gateway of the
+template's switch (`service net <switch>`, else `VM_BAKE_GUEST_SWITCH`),
+read from the switch record at generation time, so a program that prints
+through libcups (GTK, Thunderbird, `lp`) sends its job to the host without
+a printer of its own. The image carries the client: the package `cups` on
+FreeBSD and OpenBSD, `cups-client` on Debian and Alpine. The burn writes
+`/usr/local/etc/cups/client.conf` (`image print write`); the seed, the
+site set and the overlay write `/etc/cups/client.conf` on their first boot.
+Without the service nothing is written.
+
+    vm-bake template service add freebsd-dev print cups
+    vm-bake template package add freebsd-dev cups
+    vm-bake setintp image_print_write cat
+    vm-bake image print write img:freebsd-dev:v1   # what the burn writes
+    vm-bake unsetintp image_print_write
+
 ## The dowry
 
 An overlay shows a guest something of YOUR home and takes it back when the
@@ -443,7 +584,7 @@ without a view has nowhere to put the file and gets a comment instead.
 
     vm-bake guest show dalmatia
     vm-bake guest report dalmatia
-    ssh -p 2222 brj@dalmatia.local 'head -12 ~/.vm-bake/GUEST.txt'
+    ssh -i <key> -p 2222 brj@dalmatia.local 'head -12 ~/.vm-bake/GUEST.txt'
 
 ## Repositories of a guest
 
@@ -502,7 +643,7 @@ in your repository, never inside the guest's clone.
 ## Further reading
 
 - `TUTORIAL_QUICKSTART.md` -- install, the database, pins and traces.
-- `TUTORIAL_FREEBSD.md`, `TUTORIAL_LINUX.md`, `TUTORIAL_OPENBSD.md`,
+- `TUTORIAL_FREEBSD.md`, `TUTORIAL_DEBIAN.md`, `TUTORIAL_OPENBSD.md`,
   `TUTORIAL_ALPINE.md` -- one tutorial per way of baking.
 - `TUTORIAL_VIEW.md` -- one home: the view, the dowry, the repositories.
 - `vm-bake help <command>` and the manual `vm-bake(8)` for every command.
