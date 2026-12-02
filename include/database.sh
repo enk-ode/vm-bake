@@ -921,7 +921,7 @@ _batch2() {
         # Save current batch2 interpreter to prevent nested batch double-cutting
         # Nested batches (e.g., a batch that itself emits a batch) should use "cat" interpreter
         # to avoid applying cut -b3- multiple times, which causes truncated output
-        local saved_batch_interpreter="${VM_BAKE_INTERPRETER_batch2:-cat}"
+        local saved_batch_interpreter="$VM_BAKE_INTERPRETER_batch2"
         export VM_BAKE_INTERPRETER_batch2="cat"
 
         # Get batch ID for exit code storage

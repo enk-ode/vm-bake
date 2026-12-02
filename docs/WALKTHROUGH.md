@@ -618,9 +618,11 @@ repositories is a bare mirror it cannot change:
   guest commits there, unsigned, and pulls from the mirror as `origin`.
 
 The repository is recorded for the guest (`guest/<guest>/repo`, replayed
-by the dump): `guest start` ends with `guest repo ensure`, which waits for
-the guest's sshd and clones what the record lists and the disk lacks -- a
-guest on a fresh image gets its clones back. `guest stop` begins with
+by the dump): `guest start` ends with `guest repo apply`, which waits for
+the guest's sshd and clones what the list names and the disk lacks. The
+list outlives `guest drop`, as the ssh host key does: a guest made anew
+under its name gets its clones back, and `guest repo truncate` is the act
+that ends the list. `guest stop` begins with
 `guest repo hold`: every recorded repository fetched over ssh into YOUR
 repository, `refs/remotes/<guest>/*`, then the mark `fetched` written;
 `guest drop` refuses without that mark (`guest drop unfetched` gives the

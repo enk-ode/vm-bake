@@ -150,6 +150,32 @@ test_summary() {
 
 # ============================================================================
 
+test_setenv_value_with_quotes() {
+  test_header "setenv: a value with quotes, a dollar and a backslash is data, and every later call still runs"
+  test_setup
+  local value out rc
+  value='a"b $HOME `id` c\\d '"'"'e'"'"' f'
+  run_vmbake setenv VM_BAKE_PROBE_QUOTES "$value" > /dev/null 2>&1
+  out=$(run_vmbake getenv VM_BAKE_PROBE_QUOTES 2>&1 | grep -v '^#')
+  if [ "$out" = "$value" ]; then
+    pass "getenv returns the value as it was given"
+  else
+    fail "getenv after setenv: [$out] for [$value]"
+  fi
+  out=$(run_vmbake version 2>&1); rc=$?
+  if [ "$rc" = 0 ] && ! printf '%s\n' "$out" | grep -qi 'syntax error\|unterminated'; then
+    pass "the next call runs with the value in the environment"
+  else
+    fail "version with the value set (rc=$rc): $(printf '%s\n' "$out" | head -3 | tr '\n' ' ')"
+  fi
+  out=$(run_vmbake printenv 2>&1 | grep '^VM_BAKE_PROBE_QUOTES=')
+  if [ "$out" = "VM_BAKE_PROBE_QUOTES=$value" ]; then
+    pass "a function sees the value unchanged (printenv)"
+  else
+    fail "printenv: [$out]"
+  fi
+}
+
 test_batch_stdin() {
   test_header "batch without a file: the lines of stdin are the batch"
   test_setup
@@ -865,7 +891,7 @@ test_inspect_by_default() {
 # to cat in the sandbox, VERIFIED through getintp before any of them is
 # called: the acts default to 'sudo sh', and a sudo that does not ask would
 # run them for real.
-IMAGE_ACTS="lock_take lock_drop lock_release tree_ensure dataset_create dataset_destroy fetch verify key_fetch key_verify disk_write disk_place seed_meta_write seed_net_write seed_user_write seed_source_write seed_sshd_write seed_file_write seed_check_write seed_view_write seed_pack firstboot_conf_write firstboot_report_tmux firstboot_report_nmdm firstboot_gone firstboot_conf_drop firstboot_log_place response_write site_files_place site_pack console_drive_tmux console_drive_nmdm overlay_files_place overlay_pack site_head_write site_user_write site_env_write site_net_write site_firsttime_write overlay_answer_write overlay_install_write overlay_firstboot_write overlay_sshd_write overlay_user_write overlay_env_write overlay_file_write overlay_view_write overlay_net_write overlay_report_write console_watch_tmux console_watch_nmdm file_write daemon_write log_write unattend_answer_write unattend_head_write unattend_ssh_write unattend_user_write unattend_env_write unattend_file_write unattend_package_write unattend_daemon_write unattend_tail_write unattend_seed_write unattend_files_place unattend_pack firstboot_conf_windows firstboot_restart site_daemon_write site_print_write overlay_daemon_write overlay_print_write seed_daemon_write disk_create disk_attach disk_partition disk_format disk_grow disk_relabel disk_mount keys_write pkg_base repo_write boot_write pkg_install cache_mount_host cache_mount_builder cache_unmount pkgfile_stage_host pkgfile_stage_builder pkgfile_add file_stage_host file_stage_builder port_build port_install rc_write zone_write ntp_write print_write env_write user_make view_write root_lock doas_write ssh_write pkg_report disk_unmount disk_detach disk_release digest_write snapshot_take readonly_set builder_conf_write builder_wait builder_shutdown builder_gone"
+IMAGE_ACTS="lock_take lock_drop lock_release tree_ensure dataset_create dataset_destroy fetch verify key_fetch key_verify disk_write disk_place seed_meta_write seed_net_write seed_user_write seed_source_write seed_sshd_write seed_file_write seed_check_write seed_view_write seed_pack firstboot_conf_write firstboot_report_tmux firstboot_report_nmdm firstboot_gone firstboot_conf_drop firstboot_log_place response_write site_files_place site_pack console_drive_tmux console_drive_nmdm overlay_files_place overlay_pack site_head_write site_user_write site_env_write site_net_write site_firsttime_write overlay_answer_write overlay_install_write overlay_firstboot_write overlay_sshd_write overlay_user_write overlay_env_write overlay_file_write overlay_view_write overlay_net_write overlay_report_write console_watch_tmux console_watch_nmdm file_write daemon_write log_write unattend_answer_write unattend_head_write unattend_ssh_write unattend_user_write unattend_env_write unattend_file_write unattend_package_write unattend_daemon_write unattend_tail_write unattend_seed_write unattend_files_place unattend_pack firstboot_conf_windows firstboot_restart site_daemon_write site_print_write overlay_daemon_write overlay_print_write seed_daemon_write disk_create disk_attach disk_partition disk_format disk_grow disk_relabel disk_mount keys_write pkg_base repo_write boot_write pkg_install cache_mount_host cache_mount_builder cache_unmount pkgfile_stage_host pkgfile_stage_builder pkgfile_add file_stage_host file_stage_builder port_build port_install rc_write zone_write ntp_write print_write env_write user_make view_write root_lock doas_write ssh_write runtime_write pkg_report disk_unmount disk_detach disk_release digest_write snapshot_take readonly_set builder_conf_write builder_wait builder_shutdown builder_gone"
 GUEST_ACTS="clone conf_write link_write link_drop disk_release network_write seed_write_cloud_init seed_write_autoinstall seed_write_unattend conf_windows_write home_write hostkey_bind hostkey_unbind hostkey_write dns_write knownhosts_drop run install halt gone dataset_destroy view_tree_ensure view_ensure view_mount view_scratch_mount view_unmount view_destroy repo_clone repo_refs repo_merge repo_remove repo_show repo_tree_ensure repo_mirror repo_record repo_unrecord repo_wait fetched_write fetched_drop report_place dowry_place_idem dowry_place_overwrite vmm_release log_rotate_ensure data_ensure data_conf_write data_write data_destroy data_show share_conf_write share_write"
 pin_image_cat() {
   local f
@@ -970,7 +996,13 @@ test_image_plan() {
   fi
   run_vmbake setenv VM_BAKE_BAKE_IN host > /dev/null
   plan=$(run_vmbake image burn x)
-  if printf '%s\n' "$plan" | grep -q "image check users 'x'" && printf '%s\n' "$plan" | grep -q "image root lock 'x'" && printf '%s\n' "$plan" | grep -q "image view write 'x'" && printf '%s\n' "$plan" | grep -q "image check daemons 'x'" && ! printf '%s\n' "$plan" | grep -q "image daemon write" && [ "$(printf '%s\n' "$plan" | grep -c .)" = "15" ] && printf '%s\n' "$plan" | grep -n "image rc write\|image zone write\|image ntp write\|image log write\|image env write" | tr '\n' ' ' | grep -q "^[0-9]*:.*rc write.* [0-9]*:.*zone write.* [0-9]*:.*ntp write.* [0-9]*:.*log write.* [0-9]*:.*env write"; then
+  if printf '%s\n' "$plan" | tail -1 | grep -q "image runtime write 'x'" && [ "$(printf '%s\n' "$plan" | grep -n "image ssh write 'x'" | cut -d: -f1)" -lt "$(printf '%s\n' "$plan" | grep -n "image runtime write 'x'" | cut -d: -f1)" ]; then
+    pass "image burn ends with image runtime write, after image ssh write (a Match block holds to the end of sshd_config)"
+  else
+    fail "burn runtime: $plan"
+  fi
+  plan=$(run_vmbake image burn x)
+  if printf '%s\n' "$plan" | grep -q "image check users 'x'" && printf '%s\n' "$plan" | grep -q "image root lock 'x'" && printf '%s\n' "$plan" | grep -q "image view write 'x'" && printf '%s\n' "$plan" | grep -q "image check daemons 'x'" && ! printf '%s\n' "$plan" | grep -q "image daemon write" && [ "$(printf '%s\n' "$plan" | grep -c .)" = "16" ] && printf '%s\n' "$plan" | grep -n "image rc write\|image zone write\|image ntp write\|image log write\|image env write" | tr '\n' ' ' | grep -q "^[0-9]*:.*rc write.* [0-9]*:.*zone write.* [0-9]*:.*ntp write.* [0-9]*:.*log write.* [0-9]*:.*env write"; then
     pass "burn: users and daemons checked, then packages, rc, zone, ntp, log after rc and before env, users, the view, root locked, doas, sshd; no daemon write without daemon lines"
   else
     fail "burn plan: $plan"
@@ -1009,8 +1041,8 @@ test_image_plan() {
   rm -f "$TEST_DIR/vmdir/bake/run.lock"
   run_vmbake unsetenv VM_BAKE_GUEST_DIR > /dev/null
   plan=$(run_vmbake image builder use)
-  if printf '%s\n' "$plan" | sed -n 1p | grep -q "setenv VM_BAKE_BAKE_IN builder" && [ "$(printf '%s\n' "$plan" | grep -c "setintp image_")" = "26" ] && printf '%s\n' "$plan" | grep -q "setintp image_pkg_base 'ssh -p 2222 -i .* bake@172.16.100.250 doas sh'" && printf '%s\n' "$plan" | grep -q "setintp image_daemon_write " && [ "$(run_vmbake image builder leave | grep -c "unsetintp image_")" = "26" ]; then
-    pass "builder use and leave: the place and twenty-six pins, each a setintp or unsetintp line"
+  if printf '%s\n' "$plan" | sed -n 1p | grep -q "setenv VM_BAKE_BAKE_IN builder" && [ "$(printf '%s\n' "$plan" | grep -c "setintp image_")" = "27" ] && printf '%s\n' "$plan" | grep -q "setintp image_pkg_base 'ssh -p 2222 -i .* bake@172.16.100.250 doas sh'" && printf '%s\n' "$plan" | grep -q "setintp image_daemon_write " && [ "$(run_vmbake image builder leave | grep -c "unsetintp image_")" = "27" ]; then
+    pass "builder use and leave: the place and twenty-seven pins, each a setintp or unsetintp line"
   else
     fail "builder use/leave: $plan"
   fi
@@ -1032,15 +1064,15 @@ test_image_plan() {
   run_vmbake setenv VM_BAKE_BAKE_IN builder > /dev/null
   out=$(run_vmbake image check pins builder)
   if run_vmbake image check pins | grep -q "image check pins builder$" && printf '%s\n' "$out" | grep -q "error 'image check pins: VM_BAKE_BAKE_IN is builder, but these content terminals are not pinned to the builder" && printf '%s\n' "$out" | grep -q " image_disk_mount .* image_daemon_write .* image_disk_unmount --" && printf '%s\n' "$out" | grep -q "run .*image builder use.* again" && run_vmbake image base builder x | sed -n 2p | grep -q "image check pins builder$" && run_vmbake image close builder x | sed -n 2p | grep -q "image check pins builder$"; then
-    pass "check pins in the builder: twenty-six unpinned terminals are one error line naming them and 'image builder use'; base and close ask for the builder's pins"
+    pass "check pins in the builder: twenty-seven unpinned terminals are one error line naming them and 'image builder use'; base and close ask for the builder's pins"
   else
     fail "check pins builder: $out"
   fi
   local ssh="" f=""
   ssh=$(printf '%s\n' "$plan" | sed -n "s/.*setintp image_pkg_base '\(.*\)'$/\1/p")
   for f in $(printf '%s\n' "$plan" | sed -n 's/.*setintp \(image_[a-z_]*\) .*/\1/p'); do run_vmbake setintp "$f" "$ssh" > /dev/null; done
-  if [ -n "$ssh" ] && run_vmbake image check pins builder | grep -q "comment 'image check pins: the twenty-six content terminals are pinned into the builder'" && { run_vmbake unsetintp image_daemon_write > /dev/null; run_vmbake image check pins builder | grep -q "ssh line: image_daemon_write -- run"; } && { run_vmbake setenv VM_BAKE_BAKE_IN host > /dev/null; rm -f "$TEST_DIR/.env/local/VM_BAKE_CACHE_ENV_ARGS"; run_vmbake image check pins host | grep -q "pinned to an ssh line: image_disk_mount image_cache_mount_builder .* image_disk_unmount -- run .*image builder leave"; }; then
-    pass "check pins: the twenty-six pins as builder use sets them pass; one missing after a pull is named alone; on the host the ssh pins are the strays"
+  if [ -n "$ssh" ] && run_vmbake image check pins builder | grep -q "comment 'image check pins: the twenty-seven content terminals are pinned into the builder'" && { run_vmbake unsetintp image_daemon_write > /dev/null; run_vmbake image check pins builder | grep -q "ssh line: image_daemon_write -- run"; } && { run_vmbake setenv VM_BAKE_BAKE_IN host > /dev/null; rm -f "$TEST_DIR/.env/local/VM_BAKE_CACHE_ENV_ARGS"; run_vmbake image check pins host | grep -q "pinned to an ssh line: image_disk_mount image_cache_mount_builder .* image_disk_unmount -- run .*image builder leave"; }; then
+    pass "check pins: the twenty-seven pins as builder use sets them pass; one missing after a pull is named alone; on the host the ssh pins are the strays"
   else
     fail "check pins builder/host: $(run_vmbake image check pins builder; run_vmbake image check pins host)"
   fi
@@ -1282,7 +1314,7 @@ test_guest_plan() {
   else
     fail "guest make plan: $plan"
   fi
-  if [ "$(run_vmbake guest start bake | grep -c .)" = "14" ] && printf '%s\n' "$(run_vmbake guest start bake)" | sed -n 2p | grep -q "guest check stopped" && printf '%s\n' "$(run_vmbake guest start bake)" | sed -n 3p | grep -q "guest repo tree ensure" && printf '%s\n' "$(run_vmbake guest start bake)" | sed -n 4p | grep -q "guest check homes 'bake'" && printf '%s\n' "$(run_vmbake guest start bake)" | grep -n "guest fetched drop\|guest run\|guest repo ensure" | tr '\n' ' ' | grep -q "12:.*fetched drop.* 13:.*guest run.* 14:.*repo ensure" && [ "$(run_vmbake guest stop bake | grep -c .)" = "6" ] && printf '%s\n' "$(run_vmbake guest stop bake)" | sed -n 2p | grep -q "guest repo hold" && printf '%s\n' "$(run_vmbake guest stop bake)" | sed -n 5p | grep -q "guest vmm release" && [ "$(run_vmbake guest drop bake | grep -c .)" = "10" ]; then
+  if [ "$(run_vmbake guest start bake | grep -c .)" = "14" ] && printf '%s\n' "$(run_vmbake guest start bake)" | sed -n 2p | grep -q "guest check stopped" && printf '%s\n' "$(run_vmbake guest start bake)" | sed -n 3p | grep -q "guest repo tree ensure" && printf '%s\n' "$(run_vmbake guest start bake)" | sed -n 4p | grep -q "guest check homes 'bake'" && printf '%s\n' "$(run_vmbake guest start bake)" | grep -n "guest fetched drop\|guest run\|guest repo apply" | tr '\n' ' ' | grep -q "12:.*fetched drop.* 13:.*guest run.* 14:.*repo apply" && [ "$(run_vmbake guest stop bake | grep -c .)" = "6" ] && printf '%s\n' "$(run_vmbake guest stop bake)" | sed -n 2p | grep -q "guest repo hold" && printf '%s\n' "$(run_vmbake guest stop bake)" | sed -n 5p | grep -q "guest vmm release" && [ "$(run_vmbake guest drop bake | grep -c .)" = "10" ]; then
     pass "start eleven lines, the running check second (before any mount and its sudo), the mirrors' directory third, the mark dropped before vm start and the clones ensured after; stop six with the hold first and the vm instance released; drop ten"
   else
     fail "guest start/stop/drop: $(run_vmbake guest drop bake)"
@@ -1312,7 +1344,7 @@ test_guest_plan() {
   fi
   local out
   out=$(run_vmbake switch ensure switch0; run_vmbake guest clone bake; run_vmbake guest conf write bake; run_vmbake guest link write bake; run_vmbake guest network write bake; run_vmbake guest dns write; run_vmbake image tree ensure)
-  if printf '%s\n' "$out" | grep -q "vm switch create -t manual -b 'bridge0' 'switch0'" && printf '%s\n' "$out" | grep -q 'zfs clone -o readonly=off "$src@image" "$dst/bake"' && printf '%s\n' "$out" | grep -q "^cpu=2$" && printf '%s\n' "$out" | grep -q 'network0_switch="switch0"' && printf '%s\n' "$out" | grep -q '^debug="yes"$' && printf '%s\n' "$out" | grep -q "mount -t ufs '/dev/gpt/b-root'" && printf '%s\n' "$out" | grep -q '^ifconfig_vtnet0="inet 172.16.100.250/24"$' && printf '%s\n' "$out" | grep -q '^defaultrouter="172.16.100.100"$' && printf '%s\n' "$out" | grep -q "ListenAddress %s.* '172.16.100.250'" && printf '%s\n' "$out" | grep -q 'local-data:     "bake.local. A 172.16.100.250"' && printf '%s\n' "$out" | grep -q "service local_unbound reload" && printf '%s\n' "$out" | grep -q "ln -sfn '/data/vm/vm-bake/guest/bake' '/data/vm/vm-bhyve/bake'" && printf '%s\n' "$out" | grep -q 'zfs create "$ds/image"'; then
+  if printf '%s\n' "$out" | grep -q "vm switch create -t manual -b 'bridge0' 'switch0'" && printf '%s\n' "$out" | grep -q 'zfs clone -o readonly=off "$src@image" "$dst/bake"' && printf '%s\n' "$out" | grep -q "^cpu=2$" && printf '%s\n' "$out" | grep -q 'network0_switch="switch0"' && printf '%s\n' "$out" | grep -q '^debug="yes"$' && printf '%s\n' "$out" | grep -q "mount -t ufs '/dev/gpt/b-root'" && printf '%s\n' "$out" | grep -q '^ifconfig_vtnet0="inet 172.16.100.250/24"$' && printf '%s\n' "$out" | grep -q '^defaultrouter="172.16.100.100"$' && printf '%s\n' "$out" | grep -q "line='ListenAddress 172.16.100.250'" && printf '%s\n' "$out" | grep -q 'local-data:     "bake.local. A 172.16.100.250"' && printf '%s\n' "$out" | grep -q "service local_unbound reload" && printf '%s\n' "$out" | grep -q "ln -sfn '/data/vm/vm-bake/guest/bake' '/data/vm/vm-bhyve/bake'" && printf '%s\n' "$out" | grep -q 'zfs create "$ds/image"'; then
     pass "switch on the bridge, clone writable, conf from the template, network into the clone by the image's label, unbound told"
   else
     fail "guest emissions: $out"
@@ -1437,12 +1469,28 @@ test_session_plan() {
     fail "session x guard: $(run_vmbake session create x dalmatia idea)"
   fi
   out=$(run_vmbake session create x xenia idea)
-  if printf '%s\n' "$out" | grep -qF -- "Xephyr -displayfd 3 -screen '1600x1000' -dpi '96' -title 'xenia: idea' -resizeable -no-host-grab -noreset -nolisten tcp 3> \"\$fifo\" &" && printf '%s\n' "$out" | grep -qF -- 'read -r d < "$fifo"; rm -f "$fifo"; test -n "$d" || {' && printf '%s\n' "$out" | grep -qF -- "ssh -p 2222 -i '$TEST_DIR/key' -o UserKnownHostsFile='$TEST_DIR/.tmp/known_hosts.xenia' -o StrictHostKeyChecking=accept-new '$(id -un)@xenia.local' 'sh -c " && printf '%s\n' "$out" | grep -qF -- 'screen -S idea@xenia -X select . > /dev/null 2>&1 && echo ' && printf '%s\n' "$out" | grep -qF -- 'screen -dmS idea@xenia sh -lc ' && printf '%s\n' "$out" | grep -qF -- 'exec xpra start --daemon=no --session-name=idea --start-child="idea $*" --exit-with-children=yes --dpi=96 --mdns=no --pulseaudio=no --printing=no --webcam=no --file-transfer=no --open-files=no --open-url=no' && printf '%s\n' "$out" | grep -qF -- 'until xpra list 2> /dev/null | grep -q LIVE || test $n -ge 30' && printf '%s\n' "$out" | grep -qF -- "DISPLAY=\":\$d\" xpra attach 'ssh://$(id -un)@xenia.local:2222/idea' --ssh='ssh -p 2222 -i '" && printf '%s\n' "$out" | grep -qF -- "--tray=no --notifications=no --speaker=off --microphone=off --opengl=no --file-transfer=no --open-files=no --open-url=no --title='@title@'" && printf '%s\n' "$out" | grep -q '^kill "$xephyr"' && printf '%s\n' "$out" | grep -qF -- 'xkbcomp -xkb "$DISPLAY" - 2>/dev/null | xkbcomp - ":$d" 2>/dev/null' && printf '%s\n' "$out" | grep -q "^log='$TEST_DIR/.log/session/xenia/idea.log'; mkdir -p" && ! printf '%s\n' "$out" | grep -q 'ssh -Y'; then
+  if printf '%s\n' "$out" | grep -qF -- "Xephyr -displayfd 3 -screen '1600x1000' -dpi '96' -title 'xenia: idea' -resizeable -no-host-grab -noreset -nolisten tcp 3> \"\$fifo\" &" && printf '%s\n' "$out" | grep -qF -- 'read -r d < "$fifo"; rm -f "$fifo"; test -n "$d" || {' && printf '%s\n' "$out" | grep -qF -- "ssh -p 2222 -i '$TEST_DIR/key' -o UserKnownHostsFile='$TEST_DIR/.tmp/known_hosts.xenia' -o StrictHostKeyChecking=accept-new '$(id -un)@xenia.local' 'sh -c " && printf '%s\n' "$out" | grep -qF -- 'screen -S idea@xenia -X select . > /dev/null 2>&1 && echo ' && printf '%s\n' "$out" | grep -qF -- 'screen -dmS idea@xenia sh -lc ' && printf '%s\n' "$out" | grep -qF -- 'xpra start --daemon=no --session-name=idea --start-child="idea $*" --exit-with-children=yes --dpi=96 --mdns=no --pulseaudio=no --printing=no --webcam=no --file-transfer=no --open-files=no --open-url=no' && printf '%s\n' "$out" | grep -qF -- 'until xpra list 2> /dev/null | grep -q LIVE || test $n -ge 30' && printf '%s\n' "$out" | grep -qF -- "DISPLAY=\":\$d\" xpra attach 'ssh://$(id -un)@xenia.local:2222/idea' --ssh='ssh -p 2222 -i '" && printf '%s\n' "$out" | grep -qF -- "--tray=no --notifications=no --speaker=off --microphone=off --opengl=no --file-transfer=no --open-files=no --open-url=no --title='@title@'" && printf '%s\n' "$out" | grep -q '^kill "$xephyr"' && printf '%s\n' "$out" | grep -qF -- 'xkbcomp -xkb "$DISPLAY" - 2>/dev/null | xkbcomp - ":$d" 2>/dev/null' && printf '%s\n' "$out" | grep -q "^log='$TEST_DIR/.log/session/xenia/idea.log'; mkdir -p" && ! printf '%s\n' "$out" | grep -q 'ssh -Y'; then
     pass "session create x: the display Xephyr takes itself when the script runs, the Xephyr compartment, the host keymap copied in, in the guest screen <program>@<guest> taken or started with xpra start (own X server, session name, the program as child, exit with it), then xpra attach over the session's ssh to the name, no X forwarding; the log under .log/session/<guest>/<program>.log"
   else
     fail "session x: $out"
   fi
   out=$(run_vmbake session create x xenia idea)
+  if printf '%s\n' "$out" | grep -qF -- "mkfifo \"\$out\" || exit 1; tee -a \"\$log\" < \"\$out\" | logger -t 'session-idea@xenia' & exec > \"\$out\" 2>&1; rm -f \"\$out\";" && printf '%s\n' "$out" | grep -qF -- "tee -a \"\${log%.log}.wm.log\" < \"\$wmout\" | logger -t 'session-idea@xenia.wm' &" && ! printf '%s\n' "$out" | grep -q 'exec >> '; then
+    pass "session create x: what the script and the window manager say goes through tee to the log beside the records and to the host's syslog under session-<program>@<guest> and session-<program>@<guest>.wm"
+  else
+    fail "session x syslog: $out"
+  fi
+  out=$(run_vmbake session create x xenia idea)
+  if printf '%s\n' "$out" | grep -qF -- '--open-url=no --html=no ${XDG_RUNTIME_DIR:+--socket-dirs="$XDG_RUNTIME_DIR/xpra"} 2>&1 | logger -t session-idea' && ! printf '%s\n' "$out" | grep -q 'exec xpra start'; then
+    pass "session create x: xpra in the guest without its web server, its one socket directory the runtime directory of a guest that has one, what it says under session-<program> in the guest's syslog"
+  else
+    fail "session x xpra start: $out"
+  fi
+  if printf '%s\n' "$out" | grep -qF -- 'test $n -lt 30 || { echo "screen idea@xenia: xpra is not live after $n s' && printf '%s\n' "$out" | grep -q "^if ssh -p 2222 .* 'sh -c .* sh' \"\$@\"; then$" && [ "$(printf '%s\n' "$out" | grep -n '^else$' | cut -d: -f1)" -gt "$(printf '%s\n' "$out" | grep -n '^DISPLAY=":$d" xpra attach ' | cut -d: -f1)" ] && printf '%s\n' "$out" | grep -qF -- "the guest did not bring up idea@xenia (exit %s), closing the compartment" && printf '%s\n' "$out" | grep -qx 'fi'; then
+    pass "session create x: a guest whose xpra is not live after 30 s says so and fails, and the host does not attach but closes the compartment"
+  else
+    fail "session x failure: $out"
+  fi
   if printf '%s\n' "$out" | grep -qF -- "kl=\$(setxkbmap -display \"\$DISPLAY\" -query 2>/dev/null | sed -n 's/^layout: *//p');" && printf '%s\n' "$out" | grep -qF -- ' ${kl:+"--keyboard-layout=$kl"} ${kv:+"--keyboard-variant=$kv"} ${ko:+"--keyboard-options=$ko"}' && [ "$(printf '%s\n' "$out" | grep -n 'kl=\$(setxkbmap' | cut -d: -f1)" -lt "$(printf '%s\n' "$out" | grep -n '^DISPLAY=":$d" xpra attach ' | cut -d: -f1)" ]; then
     pass "session create x reads the layout names of the host's display before the compartment's client starts and hands them to xpra attach (a copied map carries no names)"
   else
@@ -1689,13 +1737,13 @@ test_port_plan() {
   run_vmbake setenv VM_BAKE_BAKE_IN builder > /dev/null
   local plan
   plan=$(run_vmbake image burn x)
-  if [ "$(printf '%s\n' "$plan" | grep -c .)" = "17" ] && printf '%s\n' "$plan" | sed -n 6p | grep -q "image port build 'x'" && printf '%s\n' "$plan" | sed -n 7p | grep -q "image port install 'x'" && [ "$(run_vmbake image burn d | grep -c .)" = "15" ]; then
+  if [ "$(printf '%s\n' "$plan" | grep -c .)" = "18" ] && printf '%s\n' "$plan" | sed -n 6p | grep -q "image port build 'x'" && printf '%s\n' "$plan" | sed -n 7p | grep -q "image port install 'x'" && [ "$(run_vmbake image burn d | grep -c .)" = "16" ]; then
     pass "burn in the builder: port build and install after the packages, only when ports are listed"
   else
     fail "burn ports plan: $plan"
   fi
   run_vmbake setenv VM_BAKE_BAKE_IN host > /dev/null
-  if run_vmbake image burn x | grep -q "ports build in the builder only" && [ "$(run_vmbake image burn d | grep -c .)" = "15" ]; then
+  if run_vmbake image burn x | grep -q "ports build in the builder only" && [ "$(run_vmbake image burn d | grep -c .)" = "16" ]; then
     pass "burn on the host refuses listed ports with an error line"
   else
     fail "burn host ports: $(run_vmbake image burn x)"
@@ -1754,7 +1802,7 @@ test_pkgfile_plan() {
   run_vmbake setenv VM_BAKE_BAKE_IN builder > /dev/null
   local plan
   plan=$(run_vmbake image burn x)
-  if [ "$(printf '%s\n' "$plan" | grep -c .)" = "18" ] && printf '%s\n' "$plan" | sed -n 6p | grep -q "image check pkgfiles 'x'" && printf '%s\n' "$plan" | sed -n 7p | grep -q "image pkgfile stage 'x'" && printf '%s\n' "$plan" | sed -n 8p | grep -q "image pkgfile add 'x'" && [ "$(run_vmbake image burn d | grep -c .)" = "15" ] && run_vmbake image pkgfile stage x | grep -q "streamed into the builder"; then
+  if [ "$(printf '%s\n' "$plan" | grep -c .)" = "19" ] && printf '%s\n' "$plan" | sed -n 6p | grep -q "image check pkgfiles 'x'" && printf '%s\n' "$plan" | sed -n 7p | grep -q "image pkgfile stage 'x'" && printf '%s\n' "$plan" | sed -n 8p | grep -q "image pkgfile add 'x'" && [ "$(run_vmbake image burn d | grep -c .)" = "16" ] && run_vmbake image pkgfile stage x | grep -q "streamed into the builder"; then
     pass "burn: check, stage and add after the packages, only when files are listed; stage chooses by the place"
   else
     fail "burn pkgfile plan: $plan"
@@ -1910,7 +1958,7 @@ test_env_plan() {
     fail "env write: $out"
   fi
   out=$(run_vmbake session create x caledonia 'code-oss --disable-gpu')
-  if printf '%s\n' "$out" | grep -qF -- "XCURSOR_THEME='redglass' Xephyr -displayfd 3 " && printf '%s\n' "$out" | grep -qF -- 'set -m; DISPLAY=":$d" ratpoison < /dev/null >> "${log%.log}.wm.log" 2>&1 &' && printf '%s\n' "$out" | grep -q '^kill -- -"$wm" 2>/dev/null$' && printf '%s\n' "$out" | grep -qF -- 'screen -dmS code-oss@caledonia sh -lc ' && printf '%s\n' "$out" | grep -qF -- 'export LANG="C.UTF-8"; export XCURSOR_THEME="redglass"; exec xpra start --daemon=no --session-name=code-oss --start-child="code-oss --disable-gpu $*" --exit-with-children=yes' && printf '%s\n' "$out" | grep -qF -- "xpra attach 'ssh://$(id -un)@caledonia.local:2222/code-oss'" && printf '%s\n' "$out" | grep -q "Xcursor.theme: %s.* 'redglass' '24' '96' | xrdb -display \":\$d\" -merge - &&"; then
+  if printf '%s\n' "$out" | grep -qF -- "XCURSOR_THEME='redglass' Xephyr -displayfd 3 " && printf '%s\n' "$out" | grep -qF -- 'set -m; DISPLAY=":$d" ratpoison < /dev/null >> "${log%.log}.wm.log" 2>&1 &' && printf '%s\n' "$out" | grep -q '^kill -- -"$wm" 2>/dev/null$' && printf '%s\n' "$out" | grep -qF -- 'screen -dmS code-oss@caledonia sh -lc ' && printf '%s\n' "$out" | grep -qF -- 'export LANG="C.UTF-8"; export XCURSOR_THEME="redglass"; xpra start --daemon=no --session-name=code-oss --start-child="code-oss --disable-gpu $*" --exit-with-children=yes' && printf '%s\n' "$out" | grep -qF -- "xpra attach 'ssh://$(id -un)@caledonia.local:2222/code-oss'" && printf '%s\n' "$out" | grep -q "Xcursor.theme: %s.* 'redglass' '24' '96' | xrdb -display \":\$d\" -merge - &&"; then
     pass "session x: cursor theme for the server, the window manager in the compartment as a process group killed as one, the template's env exported before xpra start in the guest, the session named after the program's first word"
   else
     fail "session x env: $(printf '%s\n' "$out" | grep -n 'set -m\|kill --\|xpra' | cut -c1-200)"
@@ -2058,8 +2106,8 @@ test_guest_data() {
     fail "data write: $out"
   fi
   out=$(run_vmbake guest data destroy bake home)
-  if printf '%s\n' "$out" | grep -q 'zfs destroy -r "$parent/bake/home"' && printf '%s\n' "$out" | grep -q 'zfs destroy "$parent/bake"' && printf '%s\n' "$out" | grep -q "no data disk %s" && run_vmbake guest data show bake | grep -q 'zfs list -r -t volume,snapshot -o name,volsize,used,enk-ode:backup "$parent/bake"'; then
-    pass "data destroy: the zvol with its snapshots, the guest's data dataset when it was the last, a note when there is none; data show lists volumes and snapshots with their class"
+  if printf '%s\n' "$out" | grep -q 'zfs destroy -r "$parent/bake/home"' && printf '%s\n' "$out" | grep -q '|| zfs destroy -r "$parent/bake" || exit 1' && ! printf '%s\n' "$out" | grep -q 'zfs destroy "$parent/bake"' && printf '%s\n' "$out" | sed -n '/^else$/,/^fi$/p' | grep -q "no data disk %s" && printf '%s\n' "$out" | tail -1 | grep -q 'zfs destroy -r "$parent/bake"' && run_vmbake guest data show bake | grep -q 'zfs list -r -t volume,snapshot -o name,volsize,used,enk-ode:backup "$parent/bake"'; then
+    pass "data destroy: the zvol with its snapshots, the guest's data dataset with its own snapshots when no disk is left, also when the zvol is already gone (a note); data show lists volumes and snapshots with their class"
   else
     fail "data destroy/show: $out"
   fi
@@ -2310,6 +2358,12 @@ test_view_acts() {
   else
     fail "image view write without the service: $(run_vmbake image view write b)"
   fi
+  out=$(run_vmbake image runtime write x)
+  if printf '%s\n' "$out" | grep -qF -- "/x/mnt/var/run/user' && install -d -m 700 -o '$(id -u)' -g \"\$g\" " && printf '%s\n' "$out" | grep -qF -- "printf 'tmpfs\\t/var/run/user/%s\\ttmpfs\\trw,uid=%s,gid=%s,mode=700,size=%s,failok\\t0 0\\n' '$(id -u)' '$(id -u)' \"\$g\" '64m' >> " && printf '%s\n' "$out" | grep -qF -- "/x/mnt/etc/ssh/sshd_config' || printf '\\nMatch User %s\\n\\tSetEnv XDG_RUNTIME_DIR=/var/run/user/%s SCREENDIR=/var/run/user/%s/screen\\n' '$(id -un)' '$(id -u)' '$(id -u)' >>"; then
+    pass "image runtime write: the user's own runtime directory on the disk (700, a tmpfs of VM_BAKE_RUNTIME_SIZE, failok), XDG_RUNTIME_DIR and SCREENDIR by sshd for that user's sessions"
+  else
+    fail "image runtime write: $out"
+  fi
   out=$(run_vmbake image ssh write x)
   if printf '%s\n' "$out" | grep -q "AuthorizedKeysFile /etc/ssh/authorized_keys/%u .ssh/authorized_keys" && run_vmbake image user make x | grep -q "/etc/ssh/authorized_keys/$(id -un)"; then
     pass "sshd reads the keys outside the home as well, and image user make puts them there"
@@ -2346,7 +2400,7 @@ test_view_acts() {
 }
 
 test_repo_plan() {
-  test_header "repo: the host's mirror in the view, the guest's clone on its disk over ssh, fetched back over ssh; the record, ensure after start, hold before stop, the fetched mark before drop"
+  test_header "repo: the host's mirror in the view, the guest's clone on its disk over ssh, fetched back over ssh; the list that outlives the record, apply after start, hold before stop, the fetched mark before drop"
   test_setup
   image_chain
   view_chain
@@ -2382,10 +2436,10 @@ test_repo_plan() {
   else
     fail "repo drop plan: $plan"
   fi
-  if run_vmbake guest repo ensure caledonia | grep -q "no repositories recorded" && run_vmbake guest repo hold caledonia | grep -q "is not running, nothing to hold" && [ -z "$(run_vmbake guest check fetched caledonia)" ]; then
-    pass "without a record: ensure and hold are comments, the fetched check is silent"
+  if run_vmbake guest repo apply caledonia | grep -q "no repositories recorded" && run_vmbake guest repo hold caledonia | grep -q "is not running, nothing to hold" && [ -z "$(run_vmbake guest check fetched caledonia)" ]; then
+    pass "without a list: apply and hold are comments, the fetched check is silent"
   else
-    fail "ensure/hold without record: $(run_vmbake guest repo ensure caledonia)"
+    fail "apply/hold without list: $(run_vmbake guest repo apply caledonia)"
   fi
   run_vmbake unsetenv VM_BAKE_BATCH_COMBINATOR_INTERPRETER > /dev/null
   run_vmbake guest repo record caledonia git/Infrastruktur > /dev/null
@@ -2398,11 +2452,11 @@ test_repo_plan() {
   fi
   printf 'x\n' > "$TEST_DIR/vmdir/caledonia/run.lock"
   run_vmbake setenv VM_BAKE_BATCH_COMBINATOR_INTERPRETER cat > /dev/null
-  plan=$(run_vmbake guest repo ensure caledonia)
+  plan=$(run_vmbake guest repo apply caledonia)
   if [ "$(printf '%s\n' "$plan" | grep -c .)" = "4" ] && printf '%s\n' "$plan" | sed -n 2p | grep -q "guest repo wait 'caledonia'" && printf '%s\n' "$plan" | grep -q "guest repo clone 'caledonia' 'git/Infrastruktur'" && printf '%s\n' "$plan" | grep -q "guest repo clone 'caledonia' 'git/elvboot'"; then
-    pass "ensure waits for ssh, then clones every recorded repository"
+    pass "apply waits for ssh, then clones every repository of the list"
   else
-    fail "ensure plan: $plan"
+    fail "apply plan: $plan"
   fi
   plan=$(run_vmbake guest repo hold caledonia)
   if [ "$(printf '%s\n' "$plan" | grep -c .)" = "4" ] && printf '%s\n' "$plan" | grep -q "guest repo refs 'caledonia' 'git/Infrastruktur'" && printf '%s\n' "$plan" | grep -q "guest repo refs 'caledonia' 'git/elvboot'" && printf '%s\n' "$plan" | sed -n 4p | grep -q "guest fetched write 'caledonia'"; then
@@ -2423,6 +2477,63 @@ test_repo_plan() {
   else
     fail "fetched mark: $(ls -l "$TEST_DIR/guest/caledonia")"
   fi
+  run_vmbake guest repo record ghost git/elvboot > /dev/null
+  run_vmbake setenv VM_BAKE_BATCH_COMBINATOR_INTERPRETER cat > /dev/null
+  plan=$(run_vmbake guest repo truncate caledonia)
+  if [ "$(printf '%s\n' "$plan" | grep -c .)" = "3" ] && printf '%s\n' "$plan" | sed -n 1p | grep -q "guest name valid 'caledonia'" && printf '%s\n' "$plan" | grep -q "guest repo drop 'caledonia' 'git/Infrastruktur'" && printf '%s\n' "$plan" | grep -q "guest repo drop 'caledonia' 'git/elvboot'"; then
+    pass "truncate of a guest with a record is repo drop for every repository of its list"
+  else
+    fail "truncate plan: $plan"
+  fi
+  plan=$(run_vmbake guest repo truncate ghost)
+  if [ "$(printf '%s\n' "$plan" | grep -c .)" = "2" ] && printf '%s\n' "$plan" | sed -n 2p | grep -q "guest repo list remove 'ghost'" && run_vmbake guest repo truncate nobody | grep -q "comment 'guest nobody: no list of repositories"; then
+    pass "truncate of a name without a record removes the list it left behind; no list is a comment"
+  else
+    fail "truncate without record: $plan"
+  fi
+  if run_vmbake guest dump all | grep -q "guest dump record 'ghost'" && [ "$(run_vmbake guest dump record ghost | grep -c .)" = "1" ] && run_vmbake guest dump record ghost | grep -q "guest repo record 'ghost' 'git/elvboot'" && run_vmbake guest dump record caledonia | sed -n 1p | grep -q "guest record restore 'caledonia'"; then
+    pass "the dump carries the list of a name without a record, without a record restore"
+  else
+    fail "dump of a kept list: $(run_vmbake guest dump record ghost)"
+  fi
+  run_vmbake unsetenv VM_BAKE_BATCH_COMBINATOR_INTERPRETER > /dev/null
+  if [ "$(stat -f %Lp "$TEST_DIR/guest/ghost")" = "700" ] && [ -z "$(run_vmbake guest check absent ghost)" ] && run_vmbake guest check record ghost | grep -q "unknown guest ghost"; then
+    pass "a list without a record makes its directory, and the name is free for guest make"
+  else
+    fail "kept list: $(ls -la "$TEST_DIR/guest/ghost"; run_vmbake guest check absent ghost)"
+  fi
+  run_vmbake guest repo list remove ghost > /dev/null 2>&1
+  if [ ! -e "$TEST_DIR/guest/ghost" ]; then
+    pass "repo list remove takes the list and the directory that held nothing else"
+  else
+    fail "repo list remove: $(ls -la "$TEST_DIR/guest/ghost")"
+  fi
+  run_vmbake guest record remove caledonia > /dev/null 2>&1
+  if [ "$(ls "$TEST_DIR/guest/caledonia")" = "repo" ] && [ "$(cat "$TEST_DIR/guest/caledonia/repo" | tr '\n' ' ')" = "git/Infrastruktur git/elvboot " ]; then
+    pass "the record of the guest goes, its list of repositories stays"
+  else
+    fail "record remove: $(ls -la "$TEST_DIR/guest/caledonia" 2>&1)"
+  fi
+  run_vmbake guest record write b caledonia 172.16.100.102/24 > /dev/null 2>&1
+  run_vmbake setenv VM_BAKE_BATCH_COMBINATOR_INTERPRETER cat > /dev/null
+  plan=$(run_vmbake guest repo apply caledonia)
+  run_vmbake unsetenv VM_BAKE_BATCH_COMBINATOR_INTERPRETER > /dev/null
+  if printf '%s\n' "$plan" | grep -q "guest repo clone 'caledonia' 'git/Infrastruktur'" && printf '%s\n' "$plan" | grep -q "guest repo clone 'caledonia' 'git/elvboot'"; then
+    pass "the guest made anew under that name gets the clones of the list back"
+  else
+    fail "apply after a new record: $plan"
+  fi
+  run_vmbake guest repo unrecord caledonia git/Infrastruktur > /dev/null 2>&1
+  run_vmbake guest repo unrecord caledonia git/elvboot > /dev/null 2>&1
+  run_vmbake guest record remove caledonia > /dev/null 2>&1
+  if [ ! -e "$TEST_DIR/guest/caledonia" ]; then
+    pass "a record with an empty list goes whole"
+  else
+    fail "record remove with an empty list: $(ls -la "$TEST_DIR/guest/caledonia")"
+  fi
+  run_vmbake guest record write b caledonia 172.16.100.102/24 > /dev/null 2>&1
+  run_vmbake guest repo record caledonia git/Infrastruktur > /dev/null
+  run_vmbake guest repo record caledonia git/elvboot > /dev/null
   if [ -z "$(run_vmbake guest repo valid git/Infrastruktur)" ] && run_vmbake guest repo valid ../x | grep -q "invalid repository" && run_vmbake guest repo valid /etc | grep -q "invalid repository"; then
     pass "a repository is a plain path relative to the home"
   else
@@ -2585,6 +2696,30 @@ test_log_plan() {
   else
     fail "log read vm-bhyve: $out"
   fi
+  mkdir -p "$TEST_DIR/.log/session/caledonia"
+  : > "$TEST_DIR/.log/session/caledonia/idea.log"
+  : > "$TEST_DIR/.log/session/caledonia/idea.wm.log"
+  : > "$TEST_DIR/.log/session/caledonia/idea.display"
+  out=$(run_vmbake guest log list caledonia; run_vmbake guest log listed caledonia session-idea.wm; run_vmbake guest log listed caledonia session-code; run_vmbake guest log read caledonia session-idea)
+  if printf '%s\n' "$out" | grep -q "^#   host  *include session-idea $TEST_DIR/.log/session/caledonia/idea.log$" && printf '%s\n' "$out" | grep -q "^#   host  *include session-idea.wm $TEST_DIR/.log/session/caledonia/idea.wm.log$" && ! printf '%s\n' "$out" | grep -q "session-idea.display" && [ "$(printf '%s\n' "$out" | grep -c '^# Error')" = "1" ] && printf '%s\n' "$out" | grep -q "no log source session-code (guest log list caledonia names them: vm-bhyve session-idea session-idea.wm messages " && printf '%s\n' "$out" | grep -q "^printf '# == session-idea (include %s, host) ==.*tail -n 7 '$TEST_DIR/.log/session/caledonia/idea.log' 2>&1$" && ! printf '%s\n' "$out" | grep -q "^ssh "; then
+    pass "the host's logs of the guest's x sessions are sources too (session-<program>, session-<program>.wm), listed after vm-bhyve and read on the host without ssh"
+  else
+    fail "log session: $out"
+  fi
+  out=$(run_vmbake guest log list caledonia; run_vmbake guest log listed caledonia events)
+  if ! printf '%s\n' "$out" | grep -q "events events" && [ "$(printf '%s\n' "$out" | grep -c '^# Error')" = "1" ]; then
+    pass "VM_BAKE_LOG_EVENTS off: no source events"
+  else
+    fail "log events off: $out"
+  fi
+  run_vmbake setenv VM_BAKE_LOG_EVENTS 'qev tail' > /dev/null
+  out=$(run_vmbake guest log list caledonia; run_vmbake guest log listed caledonia events; run_vmbake guest log read caledonia events; run_vmbake guest log show caledonia)
+  if printf '%s\n' "$out" | grep -q "^#   host  *events events qev tail caledonia$" && [ "$(printf '%s\n' "$out" | grep -c '^# Error')" = "0" ] && [ "$(printf '%s\n' "$out" | grep -c "^printf '# == events (events %s, host) ==.*; qev tail 'caledonia' 2>&1 | tail -n 7$")" = "2" ] && ! printf '%s\n' "$out" | grep "events" | grep -q "^ssh "; then
+    pass "VM_BAKE_LOG_EVENTS names a command: the source events is listed, shown with the others and read on the host with the guest's name appended"
+  else
+    fail "log events: $out"
+  fi
+  run_vmbake unsetenv VM_BAKE_LOG_EVENTS > /dev/null
   run_vmbake unsetenv VM_BAKE_LOG_LINES > /dev/null
   run_vmbake unsetenv VM_BAKE_GUEST_DIR > /dev/null
   run_vmbake unsetintp guest_log_read > /dev/null
@@ -2930,6 +3065,11 @@ test_switch_plan() {
     pass "ensure creates the vm-bhyve switch on the record's bridge; conf, network and show take switch and gateway from the record"
   else
     fail "switch emissions: $out"
+  fi
+  if printf '%s\n' "$out" | grep -q "ListenAddress .*/\^Match\[\[:space:\]\]/ && !placed { print line; placed = 1 }" && ! printf '%s\n' "$out" | grep -q "ListenAddress.*>> "; then
+    pass "ListenAddress is placed before the first Match block of sshd_config, never appended behind one"
+  else
+    fail "ListenAddress placement: $(printf '%s\n' "$out" | grep ListenAddress)"
   fi
   run_vmbake template service drop freebsd-dev net switch1 > /dev/null
   if run_vmbake guest conf write dev1 | grep -q '^network0_switch="switch0"$' && run_vmbake guest network write dev1 | grep -q '^defaultrouter="172.16.100.100"$' && run_vmbake switch drop switch1 | grep -q "switch switch1 dropped" && run_vmbake switch check switch1 | grep -q "unknown switch switch1" && ! run_vmbake switch list | grep -q switch1; then
@@ -3984,6 +4124,7 @@ main() {
   should_run_test test_archive_pair
   should_run_test test_batch_ring
   should_run_test test_batch_stdin
+  should_run_test test_setenv_value_with_quotes
 
   test_summary
 }

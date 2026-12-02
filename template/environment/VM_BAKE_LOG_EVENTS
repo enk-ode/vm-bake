@@ -1,0 +1,2 @@
+off
+# @summary How 'guest log' reads the guest's lines in the event store: off, or the command that prints them when the guest's name is appended (qev tail). With a command 'guest log list' names the source events, and 'guest log show <guest> events' runs the command on the host, without ssh into the guest; the other sources stay as they are -- they read in the guest and work while the event store is away.

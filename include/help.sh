@@ -150,11 +150,11 @@ help_source_files() {
 help_render() {
         local mode="$1" target="${2:-}"
         local ch="" cc="" cg="" cr=""
-        if [ "${VM_BAKE_DISPLAY_ANSI:-0}" = "1" ]; then
+        if [ "$VM_BAKE_DISPLAY_ANSI" = "1" ]; then
                 ch="$COLOR_BLUE"; cc="$COLOR_CYAN"; cg="$COLOR_GRAY"; cr="$COLOR_RESET"
         fi
         help_source_files | tr '\n' '\0' | xargs -0 cat 2>>"$LOG_FILE" | awk \
-        -v tool="${VM_BAKE_CONTEXT_TOOL:-vm-bake}" -v only="$ANCHOR_FUNCTIONS" \
+        -v tool="$VM_BAKE_CONTEXT_TOOL" -v only="$ANCHOR_FUNCTIONS" \
         -v mode="$mode" -v target="$target" -v ctxname="template" \
         -v ch="$ch" -v cc="$cc" -v cg="$cg" -v cr="$cr" \
         -f "$VM_BAKE_TEMPLATE_DIR/awk/help-render.awk"
@@ -174,12 +174,12 @@ help_render() {
 # @env     VM_BAKE_CONTEXT_TAGLINE  the line after the name (the harness sets it)
 #@end
 _help0() {
-        local c_reset="" c_heading="" c_gray="" tool="${VM_BAKE_CONTEXT_TOOL:-vm-bake}" example="template add"
-        if [ "${VM_BAKE_DISPLAY_ANSI:-0}" = "1" ]; then
+        local c_reset="" c_heading="" c_gray="" tool="$VM_BAKE_CONTEXT_TOOL" example="template add"
+        if [ "$VM_BAKE_DISPLAY_ANSI" = "1" ]; then
                 c_reset="$COLOR_RESET"; c_heading="$COLOR_BLUE"; c_gray="$COLOR_GRAY"
         fi
         test "$tool" = vm-bake || example="help"
-        printf '%b\n' "${c_heading}${tool}${c_reset} - ${VM_BAKE_CONTEXT_TAGLINE:-bake images and guest configurations for vm-bhyve}"
+        printf '%b\n' "${c_heading}${tool}${c_reset} - $VM_BAKE_CONTEXT_TAGLINE"
         echo ""
         printf '%b\n' "${c_gray}Usage:${c_reset} $tool <command> [arguments]"
         printf '%b\n' "${c_gray}Detail for any command:${c_reset} $tool help <command>   ${c_gray}(e.g. $tool help $example)${c_reset}"

@@ -90,7 +90,7 @@ ___guest_make3() {
 
 #@help ___guest_start1
 # @command guest start <guest>
-# @summary Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) every home path of its template is there and its shares can be carried (guest check shares); then the dowry of its template placed in its view, the overlays of the template hung in and the scratch of its engine databases after them (a guest without a view: a note), the shares of its template written into its configuration and into the fstab of its clone, the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo ensure' -- the clones its record lists made on its disk once it answers ssh
+# @summary Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) every home path of its template is there and its shares can be carried (guest check shares); then the dowry of its template placed in its view, the overlays of the template hung in and the scratch of its engine databases after them (a guest without a view: a note), the shares of its template written into its configuration and into the fstab of its clone, the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo apply' -- the clones its list of repositories names made on its disk once it answers ssh
 # @group   guest
 # @example vm-bake guest start bake
 # @see     guest stop
@@ -116,7 +116,7 @@ ___guest_start1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest report $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest fetched drop $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest run $(sq "$1")"
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo ensure $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo apply $(sq "$1")"
 }
 
 #@help ___guest_stop1
@@ -139,13 +139,14 @@ ___guest_stop1() {
 
 #@help ___guest_drop1
 # @command guest drop <guest>
-# @summary Remove the guest: it has a record, is not running (vm-bhyve's run.lock) and its repositories are fetched (the mark of 'guest stop'; 'guest drop unfetched' gives them up); the overlays of its view let go, whatever still holds the clone on the host released (a stale md, a mount), its dataset destroyed (a running guest makes zfs refuse: guest stop first), the record removed with its hostkey binding, unbound told, what the host remembered of its ssh host key forgotten. The ssh host key itself stays in the database and is free again, so the guest built anew under that name takes it back and answers with the same identity; the view stays too -- a new image replaces the guest, not what it wrote ('guest view drop' removes that, 'hostkey drop' the key) -- its data disks stay where they are, their own act ends them (guest data drop)
+# @summary Remove the guest: it has a record, is not running (vm-bhyve's run.lock) and its repositories are fetched (the mark of 'guest stop'; 'guest drop unfetched' gives them up); the overlays of its view let go, whatever still holds the clone on the host released (a stale md, a mount), its dataset destroyed (a running guest makes zfs refuse: guest stop first), the record removed with its hostkey binding, unbound told, what the host remembered of its ssh host key forgotten. The ssh host key itself stays in the database and is free again, so the guest built anew under that name takes it back and answers with the same identity; its list of repositories stays as well (guest/<guest>/repo), so that guest gets its clones back at its first start; the view stays too -- a new image replaces the guest, not what it wrote ('guest view drop' removes that, 'hostkey drop' the key, 'guest repo truncate' the list) -- its data disks stay where they are, their own act ends them (guest data drop)
 # @group   guest
 # @example vm-bake guest drop bake
 # @see     guest make
 # @see     guest stop
 # @see     guest view drop
 # @see     guest data drop
+# @see     guest repo truncate
 #@end
 ___guest_drop1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
@@ -248,17 +249,17 @@ __guest_check_network2() {
 
 #@help __guest_check_absent1
 # @command guest check absent <guest>
-# @summary No record and no directory of that name yet: a comment line, else an error line
+# @summary No record (guest/<guest>/image) and no directory of vm-bhyve of that name yet: a comment line, else an error line. The list of repositories a dropped guest left behind is no record
 # @group   guest
 # @internal
 # @see     guest make
 # @env     VM_BAKE_GUEST_DIR  the guests' directory
 #@end
 __guest_check_absent1() {
-	if test ! -e "$VM_BAKE_BASE/guest/$1" && test ! -e "$VM_BAKE_GUEST_DIR/$1"; then
+	if test ! -e "$VM_BAKE_BASE/guest/$1/image" && test ! -e "$VM_BAKE_GUEST_DIR/$1"; then
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1 is free")"
 	else
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest make: $1 exists (record guest/$1 or $VM_BAKE_GUEST_DIR/$1); guest drop removes it")"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "guest make: $1 exists (record guest/$1/image or $VM_BAKE_GUEST_DIR/$1); guest drop removes it")"
 	fi
 }
 
@@ -382,13 +383,16 @@ _guest_record_write3() {
 
 #@help _guest_record_remove1
 # @command guest record remove <guest>
-# @summary Act terminal: the record guest/<guest>/ removed
+# @summary Act terminal: the record guest/<guest>/ removed -- everything in it but the list of repositories (repo), which outlives the guest as its ssh host key does; the directory goes with the record when no list is left in it
 # @group   guest
 # @internal
 # @see     guest drop
+# @see     guest repo list remove
 #@end
 _guest_record_remove1() {
-	printf '%s\n' "rm -rf '$VM_BAKE_BASE/guest/$1'"
+	local rec="$VM_BAKE_BASE/guest/$1"
+	printf '%s\n' "test ! -d '$rec' || find '$rec' -mindepth 1 -maxdepth 1 ! -name repo -exec rm -rf {} +"
+	printf '%s\n' "test ! -d '$rec' || test -s '$rec/repo' || rm -rf '$rec'"
 	emit_note "guest $1: record removed"
 }
 
@@ -515,7 +519,7 @@ _guest_conf_write1() {
 
 #@help _guest_network_write1
 # @command guest network write <guest>
-# @summary Act terminal (root): the clone's disk0.img attached as md, its root mounted by the image's label, hostname, the address on vtnet0 and the gateway of the template's switch (its record) appended to rc.conf, resolv.conf pointing at the gateway, sshd bound to the address (ListenAddress), unmounted and detached -- the guest has no root, the host writes its network
+# @summary Act terminal (root): the clone's disk0.img attached as md, its root mounted by the image's label, hostname, the address on vtnet0 and the gateway of the template's switch (its record) appended to rc.conf, resolv.conf pointing at the gateway, sshd bound to the address (ListenAddress, placed before the first Match block of sshd_config: sshd refuses it inside one, and the image ends with the Match blocks of image runtime write), unmounted and detached -- the guest has no root, the host writes its network
 # @group   guest
 # @internal
 # @see     guest make
@@ -542,7 +546,7 @@ _guest_network_write1() {
 	printf '%s\n' "hostname=\"$1\"" "ifconfig_vtnet0=\"inet $addr\"" "defaultrouter=\"$gw\""
 	printf '%s\n' "EOF_NET"
 	printf '%s\n' "printf 'nameserver %s\\n' '$gw' > '$mnt/etc/resolv.conf' && chmod 644 '$mnt/etc/resolv.conf'"
-	printf '%s\n' "test ! -f '$mnt/etc/ssh/sshd_config' || printf 'ListenAddress %s\\n' '${addr%/*}' >> '$mnt/etc/ssh/sshd_config'"
+	printf '%s\n' "test ! -f '$mnt/etc/ssh/sshd_config' || { awk -v line='ListenAddress ${addr%/*}' '/^Match[[:space:]]/ && !placed { print line; placed = 1 } { print } END { if (!placed) print line }' '$mnt/etc/ssh/sshd_config' > '$mnt/etc/ssh/sshd_config.listen' && cat '$mnt/etc/ssh/sshd_config.listen' > '$mnt/etc/ssh/sshd_config' && rm '$mnt/etc/ssh/sshd_config.listen' || exit 1; }"
 	printf '%s\n' "umount '$mnt' && rmdir '$mnt' && mdconfig -d -u \"\${md#md}\" || exit 1"
 	printf '%s\n' "printf '# guest %s: %s on vtnet0, gateway %s\\n' '$1' '$addr' '$gw' >&2"
 }
@@ -1207,7 +1211,7 @@ __guest_check_fetched1() {
 # @see     guest repo fetch
 # @see     guest repo show
 # @see     guest repo drop
-# @see     guest repo ensure
+# @see     guest repo apply
 #@end
 ___guest_repo_add2() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
@@ -1272,15 +1276,16 @@ ___guest_repo_drop2() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo unrecord $(sq "$1") $(sq "$2")"
 }
 
-#@help ___guest_repo_ensure1
-# @command guest repo ensure <guest>
-# @summary Every repository recorded for the guest has its clone on the guest's disk: the guest has a record; then, when the record lists any (read at generation time), 'guest repo wait' for its sshd and 'guest repo clone' for each -- a clone already there is left alone. 'guest start' ends with it, so a guest on a fresh image gets its clones back; a record without repositories is a comment
+#@help ___guest_repo_apply1
+# @command guest repo apply <guest>
+# @summary Apply the guest's list of repositories: the guest has a record; then, when the list names any (guest/<guest>/repo, read at generation time), 'guest repo wait' for its sshd and 'guest repo clone' for each -- a clone already there is left alone, so it can be run as often as you like. 'guest start' ends with it. The list is kept by 'guest repo add' and 'guest repo drop' and outlives 'guest drop': the guest made anew under that name gets its clones back at its first start; a list without repositories is a comment
 # @group   guest
-# @example vm-bake guest repo ensure dalmatia
+# @example vm-bake guest repo apply dalmatia
 # @see     guest start
 # @see     guest repo add
+# @see     guest repo truncate
 #@end
-___guest_repo_ensure1() {
+___guest_repo_apply1() {
 	local f="$VM_BAKE_BASE/guest/$1/repo" l=""
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest check record $(sq "$1")"
 	grep -q . "$f" 2>/dev/null || { printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1: no repositories recorded (guest repo add)")"; return 0; }
@@ -1289,6 +1294,44 @@ ___guest_repo_ensure1() {
 		test -n "$l" || continue
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo clone $(sq "$1") $(sq "$l")"
 	done < "$f"
+}
+
+#@help ___guest_repo_truncate1
+# @command guest repo truncate <guest>
+# @summary End the guest's list of repositories: the name valid; then, read at generation time -- a guest with a record: 'guest repo drop' for every repository the list names (the guest is running; clone and line go, what the host has not fetched goes with them); a name without a record, the list a dropped guest left behind: 'guest repo list remove'; no list: a comment. 'guest drop' keeps the list, this is the act that ends it
+# @group   guest
+# @example vm-bake guest repo truncate dalmatia
+# @see     guest repo drop
+# @see     guest repo apply
+# @see     guest drop
+#@end
+___guest_repo_truncate1() {
+	local d="$VM_BAKE_BASE/guest/$1" l=""
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest name valid $(sq "$1")"
+	grep -q . "$d/repo" 2>/dev/null || { printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1: no list of repositories (guest repo add)")"; return 0; }
+	if test -f "$d/image"; then
+		while IFS= read -r l; do
+			test -n "$l" || continue
+			printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo drop $(sq "$1") $(sq "$l")"
+		done < "$d/repo"
+	else
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest repo list remove $(sq "$1")"
+	fi
+}
+
+#@help _guest_repo_list_remove1
+# @command guest repo list remove <guest>
+# @summary Act terminal: the list of repositories guest/<guest>/repo removed, and the directory with it when nothing else lies there (no record)
+# @group   guest
+# @internal
+# @see     guest repo truncate
+# @see     guest record remove
+#@end
+_guest_repo_list_remove1() {
+	local rec="$VM_BAKE_BASE/guest/$1"
+	printf '%s\n' "$MODIFY_FILE_REMOVE '$rec/repo'"
+	printf '%s\n' "test ! -d '$rec' || rmdir '$rec' 2>/dev/null || true"
+	emit_note "guest $1: list of repositories removed"
 }
 
 #@help ___guest_repo_hold1
@@ -1348,7 +1391,7 @@ _guest_repo_mirror1() {
 
 #@help _guest_repo_record2
 # @command guest repo record <guest> <repo>
-# @summary Act terminal: the repository's path appended to guest/<guest>/repo unless listed (0600) -- what 'guest repo ensure' clones and 'guest repo hold' fetches; the dump replays it
+# @summary Act terminal: the repository's path appended to guest/<guest>/repo unless listed (0600) -- what 'guest repo apply' clones and 'guest repo hold' fetches; the dump replays it. The directory guest/<guest> is made when it is missing (0700): the list of a guest that was dropped comes back from a dump before the guest does
 # @group   guest
 # @internal
 # @see     guest repo add
@@ -1356,6 +1399,7 @@ _guest_repo_mirror1() {
 #@end
 _guest_repo_record2() {
 	local f="$VM_BAKE_BASE/guest/$1/repo"
+	printf '%s\n' "$MODIFY_DIR_CREATE '$VM_BAKE_BASE/guest/$1' && $MODIFY_FILE_PERMS 0700 '$VM_BAKE_BASE/guest/$1'"
 	printf '%s\n' "grep -qxF $(sq "$2") '$f' 2>/dev/null || printf '%s\\n' $(sq "$2") >> '$f'"
 	printf '%s\n' "$MODIFY_FILE_PERMS 0600 '$f'"
 	printf '%s\n' "printf '# guest %s: repo + %s\\n' '$1' $(sq "$2") >&2"
@@ -1377,10 +1421,10 @@ _guest_repo_unrecord2() {
 
 #@help _guest_repo_wait1
 # @command guest repo wait <guest>
-# @summary Act terminal: wait until the guest answers ssh (BatchMode, ConnectTimeout 3, two seconds between tries, 90 tries; the host key accepted into .tmp/known_hosts.<guest>) -- 'guest repo ensure' runs right after vm start
+# @summary Act terminal: wait until the guest answers ssh (BatchMode, ConnectTimeout 3, two seconds between tries, 90 tries; the host key accepted into .tmp/known_hosts.<guest>) -- 'guest repo apply' runs right after vm start
 # @group   guest
 # @internal
-# @see     guest repo ensure
+# @see     guest repo apply
 # @env     VM_BAKE_HOST_KEY  its private counterpart is the ssh identity
 # @env     VM_BAKE_SSH_PORT  the guest's sshd port
 # @env     VM_BAKE_GUEST_DOMAIN  the domain the guest's name lives in
@@ -1398,7 +1442,7 @@ _guest_repo_wait1() {
 # @group   guest
 # @internal
 # @see     guest repo add
-# @see     guest repo ensure
+# @see     guest repo apply
 # @env     VM_BAKE_REPO_VIEWS  the mirrors' directory under the home
 # @env     VM_BAKE_REPO_LOCAL  the clones' directory under the guest's home, on its disk
 # @env     VM_BAKE_HOST_KEY  its private counterpart is the ssh identity
@@ -1526,10 +1570,11 @@ ___guest_log_list1() {
 # @env     VM_BAKE_LOG_LINES  how many events of the System log a Windows guest shows
 # @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where the guest's vm-bhyve.log lies
 # @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_LOG_EVENTS  off, or the command that prints the guest's lines of the event store (the source events, read on the host)
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 _guest_log_table1() {
-	local img="" t="" cur="" chain="" p="" n=0 d="" tags=""
+	local img="" t="" cur="" chain="" p="" n=0 d="" tags="" s=""
 	IFS= read -r img 2>/dev/null < "$VM_BAKE_BASE/guest/$1/image" || img=""
 	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$img/template" || t=empty
 	cur=$t
@@ -1540,6 +1585,8 @@ _guest_log_table1() {
 	done
 	printf '# log sources of guest %s (origin  kind  name  value)\n' "$1"
 	printf '#   %-16s include vm-bhyve %s/%s/vm-bhyve.log\n' host "$VM_BAKE_GUEST_DIR" "$1"
+	for s in $(ls "$VM_BAKE_BASE/.log/session/$1" 2>/dev/null | sed -n 's/\.log$//p'); do printf '#   %-16s include session-%s %s/.log/session/%s/%s.log\n' host "$s" "$VM_BAKE_BASE" "$1" "$s"; done
+	test "$VM_BAKE_LOG_EVENTS" = off || printf '#   %-16s events events %s %s\n' host "$VM_BAKE_LOG_EVENTS" "$1"
 	test "$1" != "$VM_BAKE_BUILDER" || printf '#   %-16s include pkg-install /var/log/vm-bake/pkg-install.log\n' builder
 	tags=$(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
 	printf '%s\n' "$tags" | grep -qx 'os freebsd' && printf '#   %-16s %s\n' tag 'include messages /var/log/messages' tag 'include console /var/log/console.log' tag 'source dmesg dmesg' tag 'include crash /var/log/crash.log'
@@ -1552,7 +1599,7 @@ _guest_log_table1() {
 
 #@help ___guest_log_show1
 # @command guest log show <guest> [<name>]
-# @summary Read the logs of the guest: one 'guest log show <guest> <name>' for every source 'guest log list' names, each under a line '# == <name> (<kind> <value>) =='. With <name> that source alone: the guest has a record and is running, the source is listed for it ('guest log listed'); then 'guest log read' -- the host's vm-bhyve.log read here, any other source over ssh into the guest
+# @summary Read the logs of the guest: one 'guest log show <guest> <name>' for every source 'guest log list' names, each under a line '# == <name> (<kind> <value>) =='; the logs the host keeps of the guest's x sessions (session-<program>, session-<program>.wm: what the session script, xpra attach and the window manager said on the host) are among them. With <name> that source alone: the guest has a record and is running, the source is listed for it ('guest log listed'); then 'guest log read' -- the host's vm-bhyve.log read here, any other source over ssh into the guest
 # @group   guest
 # @example vm-bake guest log show andalusia
 # @example vm-bake guest log show andalusia bridge
@@ -1560,6 +1607,7 @@ _guest_log_table1() {
 # @see     guest log list
 # @see     template log add
 # @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_LOG_EVENTS  off, or the command that prints the guest's lines of the event store (the source events, read on the host)
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 ___guest_log_show1() {
@@ -1572,7 +1620,7 @@ ___guest_log_show1() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
-	names="vm-bhyve $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os freebsd' && printf 'messages console dmesg crash') $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os windows' && printf 'sshd setup seed system') $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }' | tr '\n' ' ') $(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $2 }' | tr '\n' ' ')"
+	names="vm-bhyve $(ls "$VM_BAKE_BASE/.log/session/$1" 2>/dev/null | sed -n 's/^\(.*\)\.log$/session-\1/p' | tr '\n' ' ') $(test "$VM_BAKE_LOG_EVENTS" = off || printf 'events ')$(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os freebsd' && printf 'messages console dmesg crash') $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os windows' && printf 'sshd setup seed system') $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }' | tr '\n' ' ') $(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $2 }' | tr '\n' ' ')"
 	test "$1" != "$VM_BAKE_BUILDER" || names="$names pkg-install"
 	for s in $names; do
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest log show $(sq "$1") $(sq "$s")"
@@ -1597,6 +1645,7 @@ ___guest_log_show2() {
 # @see     guest log show
 # @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where the guest's vm-bhyve.log lies
 # @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
+# @env     VM_BAKE_LOG_EVENTS  off, or the command that prints the guest's lines of the event store (the source events, read on the host)
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
 #@end
 __guest_log_listed2() {
@@ -1609,7 +1658,7 @@ __guest_log_listed2() {
 		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
 		cur=$p; n=$((n + 1))
 	done
-	names="vm-bhyve $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os freebsd' && printf 'messages console dmesg crash') $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os windows' && printf 'sshd setup seed system') $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }' | tr '\n' ' ') $(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $2 }' | tr '\n' ' ')"
+	names="vm-bhyve $(ls "$VM_BAKE_BASE/.log/session/$1" 2>/dev/null | sed -n 's/^\(.*\)\.log$/session-\1/p' | tr '\n' ' ') $(test "$VM_BAKE_LOG_EVENTS" = off || printf 'events ')$(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os freebsd' && printf 'messages console dmesg crash') $(awk -v base="$VM_BAKE_BASE" -v family=tag -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | grep -qx 'os windows' && printf 'sshd setup seed system') $(awk -v base="$VM_BAKE_BASE" -v family=daemon -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $1 }' | tr '\n' ' ') $(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk" | awk '{ print $2 }' | tr '\n' ' ')"
 	test "$1" != "$VM_BAKE_BUILDER" || names="$names pkg-install"
 	case " $names " in
 	*" $2 "*) printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment $(sq "guest $1: log source $2 listed")" ;;
@@ -1619,11 +1668,12 @@ __guest_log_listed2() {
 
 #@help _guest_log_read2
 # @command guest log read <guest> <name>
-# @summary Act terminal (the invoking user): the last VM_BAKE_LOG_LINES lines of one log source of the guest under a line '# == <name> (<kind> <value>) ==' -- vm-bhyve is the host's vm-bhyve.log, read on the host without ssh; any other source over ssh into the guest (an include with tail, a source as the command; the builder's /var/log/vm-bake/pkg-install.log among them for the guest VM_BAKE_BUILDER names), errors (a log root alone may read) as lines under the header; a guest tagged 'os windows' gets the same in PowerShell (Write-Output, Get-Content -Tail), which its sshd runs as the shell
+# @summary Act terminal (the invoking user): the last VM_BAKE_LOG_LINES lines of one log source of the guest under a line '# == <name> (<kind> <value>) ==' -- vm-bhyve is the host's vm-bhyve.log and session-<program> the host's log of that x session of the guest (.log/session/<guest>/), both read on the host without ssh; any other source over ssh into the guest (an include with tail, a source as the command; the builder's /var/log/vm-bake/pkg-install.log among them for the guest VM_BAKE_BUILDER names), errors (a log root alone may read) as lines under the header; a guest tagged 'os windows' gets the same in PowerShell (Write-Output, Get-Content -Tail), which its sshd runs as the shell
 # @group   guest
 # @internal
 # @see     guest log show
 # @env     VM_BAKE_LOG_LINES  how many lines of each included file
+# @env     VM_BAKE_LOG_EVENTS  off, or the command that prints the guest's lines of the event store (the source events, read on the host)
 # @env     VM_BAKE_GUEST_DIR  vm-bhyve's vm_dir, where the guest's vm-bhyve.log lies
 # @env     VM_BAKE_BUILDER  the builder guest: its /var/log/vm-bake/pkg-install.log is a source of its own
 # @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
@@ -1658,6 +1708,8 @@ source system Get-WinEvent -LogName System -MaxEvents $VM_BAKE_LOG_LINES | Forma
 	src="${src:+$src
 }$(awk -v base="$VM_BAKE_BASE" -v family=log -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")"
 	test "$2" != vm-bhyve || printf '%s\n' "printf '# == vm-bhyve (include %s, host) ==\\n' '$VM_BAKE_GUEST_DIR/$1/vm-bhyve.log'; tail -n $VM_BAKE_LOG_LINES '$VM_BAKE_GUEST_DIR/$1/vm-bhyve.log' 2>&1"
+	test "$2" != events || test "$VM_BAKE_LOG_EVENTS" = off || printf '%s\n' "printf '# == events (events %s, host) ==\n' $(sq "$VM_BAKE_LOG_EVENTS $1"); $VM_BAKE_LOG_EVENTS $(sq "$1") 2>&1 | tail -n $VM_BAKE_LOG_LINES"
+	case "$2" in session-*) printf '%s\n' "printf '# == $2 (include %s, host) ==\\n' '$VM_BAKE_BASE/.log/session/$1/${2#session-}.log'; tail -n $VM_BAKE_LOG_LINES '$VM_BAKE_BASE/.log/session/$1/${2#session-}.log' 2>&1" ;; esac
 	remote=$(printf '%s\n' "$src" | awk -v n="$VM_BAKE_LOG_LINES" -v name="$2" -v ps="$ps" 'NF >= 3 && $2 == name { v = $0; sub(/^[^ ]+ +[^ ]+ +/, "", v); if (ps) { printf "Write-Output \047# == %s (%s %s) ==\047; ", $2, $1, v; if ($1 == "include") printf "Get-Content -Tail %s \047%s\047; ", n, v; else printf "%s; ", v } else { printf "printf \047# == %s (%s %s) ==\\n\047; ", $2, $1, v; if ($1 == "include") printf "tail -n %s \047%s\047 2>&1; ", n, v; else printf "%s 2>&1; ", v } }')
 	test -z "$remote" || printf '%s\n' "ssh -p $VM_BAKE_SSH_PORT -i '${key%.pub}' -o UserKnownHostsFile='$VM_BAKE_BASE/.tmp/known_hosts.$1' -o StrictHostKeyChecking=accept-new -o BatchMode=yes '$VM_BAKE_OWNER@$1.$VM_BAKE_GUEST_DOMAIN' $(sq "$remote") || exit 1"
 }
@@ -2006,7 +2058,7 @@ _guest_list0() {
 
 #@help ___guest_dump_all0
 # @command guest dump all
-# @summary Every guest record as replay lines, one 'guest dump record' per record, no records a comment -- the dump's witness of the guests (image, address, created, own tags); the clone never travels, 'guest make' makes it anew, the host key comes with the bundle
+# @summary Every guest record as replay lines, one 'guest dump record' per record and per list of repositories a dropped guest left behind, none of either a comment -- the dump's witness of the guests (image, address, created, own tags, repositories); the clone never travels, 'guest make' makes it anew, the host key comes with the bundle
 # @group   guest
 # @see     dump all
 # @see     guest dump record
@@ -2014,7 +2066,7 @@ _guest_list0() {
 ___guest_dump_all0() {
 	local d="" n=0
 	for d in "$VM_BAKE_BASE"/guest/*/; do
-		test -f "$d/image" || continue
+		test -f "$d/image" || test -s "$d/repo" || continue
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest dump record $(sq "$(basename "$d")")"
 		n=$((n + 1))
 	done
@@ -2023,7 +2075,7 @@ ___guest_dump_all0() {
 
 #@help ___guest_dump_record1
 # @command guest dump record <guest>
-# @summary The replay lines of one guest record, a batch pinned to cat so it is shown rather than run: 'guest record restore <guest> <image> <address> <created>', then 'guest tag add' for every own tag
+# @summary The replay lines of one guest record, a batch pinned to cat so it is shown rather than run: 'guest record restore <guest> <image> <address> <created>' (left out for a name without a record), then 'guest tag add' for every own tag and 'guest repo record' for every repository of its list
 # @group   guest
 # @internal
 # @see     guest dump all
@@ -2034,7 +2086,7 @@ ___guest_dump_record1() {
 	IFS= read -r i 2>/dev/null < "$d/image" || i=-
 	IFS= read -r a 2>/dev/null < "$d/address" || a=-
 	IFS= read -r c 2>/dev/null < "$d/created" || c=-
-	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest record restore $(sq "$1") $(sq "$i") $(sq "$a") $(sq "$c")"
+	test ! -f "$d/image" || printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest record restore $(sq "$1") $(sq "$i") $(sq "$a") $(sq "$c")"
 	test -f "$d/tag" && while IFS= read -r l; do
 		test -n "$l" || continue
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" guest tag add $(sq "$1") $(sq "${l%% *}") $(sq "${l#* }")"
@@ -2437,7 +2489,7 @@ ___guest_data_drop2() {
 
 #@help _guest_data_destroy2
 # @command guest data destroy <guest> <name>
-# @summary Act terminal (the invoking user, delegated by zfs allow): the zvol VM_BAKE_DIR/data/<guest>/<name> destroyed with its snapshots, the guest's data dataset too when nothing is left in it; no such zvol is a note
+# @summary Act terminal (the invoking user, delegated by zfs allow): the zvol VM_BAKE_DIR/data/<guest>/<name> destroyed with its snapshots, the guest's data dataset with its own snapshots too when no disk is left in it (also when the zvol is already gone); no such zvol is a note
 # @group   guest
 # @internal
 # @see     guest data drop
@@ -2445,10 +2497,14 @@ ___guest_data_drop2() {
 #@end
 _guest_data_destroy2() {
 	printf '%s\n' "parent=\$(zfs list -H -o name '$VM_BAKE_DIR/data' 2>/dev/null) || { printf '# guest %s: no data datasets at all\\n' '$1' >&2; exit 0; }"
-	printf '%s\n' "zfs list -H -o name \"\$parent/$1/$2\" > /dev/null 2>&1 || { printf '# guest %s: no data disk %s\\n' '$1' '$2' >&2; exit 0; }"
-	printf '%s\n' "zfs destroy -r \"\$parent/$1/$2\" || exit 1"
-	printf '%s\n' "test -n \"\$(zfs list -H -o name -r -d 1 \"\$parent/$1\" | sed 1d)\" || zfs destroy \"\$parent/$1\" || exit 1"
-	printf '%s\n' "printf '# guest %s: data disk %s destroyed with its snapshots\\n' '$1' '$2' >&2"
+	printf '%s\n' "zfs list -H -o name \"\$parent/$1\" > /dev/null 2>&1 || { printf '# guest %s: no data disk %s\\n' '$1' '$2' >&2; exit 0; }"
+	printf '%s\n' "if zfs list -H -o name \"\$parent/$1/$2\" > /dev/null 2>&1; then"
+	printf '%s\n' "	zfs destroy -r \"\$parent/$1/$2\" || exit 1"
+	printf '%s\n' "	printf '# guest %s: data disk %s destroyed with its snapshots\\n' '$1' '$2' >&2"
+	printf '%s\n' "else"
+	printf '%s\n' "	printf '# guest %s: no data disk %s\\n' '$1' '$2' >&2"
+	printf '%s\n' "fi"
+	printf '%s\n' "test -n \"\$(zfs list -H -o name -r -d 1 \"\$parent/$1\" | sed 1d)\" || zfs destroy -r \"\$parent/$1\" || exit 1"
 }
 
 #@help _guest_data_show1

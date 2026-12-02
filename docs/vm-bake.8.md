@@ -1,6 +1,6 @@
 % VM_BAKE(8) vm-bake | System Manager's Manual
 % Dr. Johannes Brügmann
-% November 28, 2026
+% December 1, 2026
 
 # NAME
 
@@ -827,13 +827,13 @@ survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 :   Make a guest from a sealed image: the image has a record and a digest, the guest name is a record name and free, the address IPv4 with prefix and inside the network of the template's switch (its record), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure) and every home path of the template there; then the switch ensured, the record, the view of the host's home when the template says so (kept across rebuilds), the clone of @image, the configuration, the network written into the clone, the template's home paths seeded into the users' homes (a guest with a view takes them as overlays at 'guest start' instead), the ssh host key the guest carries installed (a resource of the database under a name of its own, made under the guest's name when the record binds none), the host's unbound told the name
 
 **guest start \<guest\>**
-:   Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) every home path of its template is there and its shares can be carried (guest check shares); then the dowry of its template placed in its view, the overlays of the template hung in and the scratch of its engine databases after them (a guest without a view: a note), the shares of its template written into its configuration and into the fstab of its clone, the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo ensure' -- the clones its record lists made on its disk once it answers ssh
+:   Start the guest: it has a record, it is not running already (vm-bhyve's run.lock -- the check stands first, so a running guest costs neither a mount nor the sudo behind it), the mirrors' directory VM_BAKE_REPO_VIEWS made under the invoking user's home when it is missing (guest repo tree ensure -- the one home path the tool owns, so no hand makes it) every home path of its template is there and its shares can be carried (guest check shares); then the dowry of its template placed in its view, the overlays of the template hung in and the scratch of its engine databases after them (a guest without a view: a note), the shares of its template written into its configuration and into the fstab of its clone, the report of what the records say about it written into that view, the fetched mark dropped (it is about to commit again), 'vm start', and 'guest repo apply' -- the clones its list of repositories names made on its disk once it answers ssh
 
 **guest stop \<guest\>**
 :   Stop the guest: it has a record; then 'guest repo hold' (its commits fetched into the host's repositories and the fetched mark written, while it still answers), 'vm stop' (ACPI shutdown), the wait until its bhyve process is gone, the vm instance released if one is left behind, and the overlays of its view let go
 
 **guest drop \<guest\>**
-:   Remove the guest: it has a record, is not running (vm-bhyve's run.lock) and its repositories are fetched (the mark of 'guest stop'; 'guest drop unfetched' gives them up); the overlays of its view let go, whatever still holds the clone on the host released (a stale md, a mount), its dataset destroyed (a running guest makes zfs refuse: guest stop first), the record removed with its hostkey binding, unbound told, what the host remembered of its ssh host key forgotten. The ssh host key itself stays in the database and is free again, so the guest built anew under that name takes it back and answers with the same identity; the view stays too -- a new image replaces the guest, not what it wrote ('guest view drop' removes that, 'hostkey drop' the key) -- its data disks stay where they are, their own act ends them (guest data drop)
+:   Remove the guest: it has a record, is not running (vm-bhyve's run.lock) and its repositories are fetched (the mark of 'guest stop'; 'guest drop unfetched' gives them up); the overlays of its view let go, whatever still holds the clone on the host released (a stale md, a mount), its dataset destroyed (a running guest makes zfs refuse: guest stop first), the record removed with its hostkey binding, unbound told, what the host remembered of its ssh host key forgotten. The ssh host key itself stays in the database and is free again, so the guest built anew under that name takes it back and answers with the same identity; its list of repositories stays as well (guest/\<guest\>/repo), so that guest gets its clones back at its first start; the view stays too -- a new image replaces the guest, not what it wrote ('guest view drop' removes that, 'hostkey drop' the key, 'guest repo truncate' the list) -- its data disks stay where they are, their own act ends them (guest data drop)
 
 **guest drop unfetched \<guest\>**
 :   'guest drop' without the fetched check: the guest's commits that the host never fetched are given up with its disk -- for a guest stopped by other means whose clones hold nothing worth a start and a stop
@@ -874,8 +874,11 @@ survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 **guest repo drop \<guest\> \<repo\>**
 :   Take the repository from the guest: it has a record and is running, the path is plain; then the clone removed from the guest's disk over ssh and the line taken from its record -- what the guest committed and the host has not fetched is gone with it. The mirror under VM_BAKE_REPO_VIEWS stays, the other guests read it
 
-**guest repo ensure \<guest\>**
-:   Every repository recorded for the guest has its clone on the guest's disk: the guest has a record; then, when the record lists any (read at generation time), 'guest repo wait' for its sshd and 'guest repo clone' for each -- a clone already there is left alone. 'guest start' ends with it, so a guest on a fresh image gets its clones back; a record without repositories is a comment
+**guest repo apply \<guest\>**
+:   Apply the guest's list of repositories: the guest has a record; then, when the list names any (guest/\<guest\>/repo, read at generation time), 'guest repo wait' for its sshd and 'guest repo clone' for each -- a clone already there is left alone, so it can be run as often as you like. 'guest start' ends with it. The list is kept by 'guest repo add' and 'guest repo drop' and outlives 'guest drop': the guest made anew under that name gets its clones back at its first start; a list without repositories is a comment
+
+**guest repo truncate \<guest\>**
+:   End the guest's list of repositories: the name valid; then, read at generation time -- a guest with a record: 'guest repo drop' for every repository the list names (the guest is running; clone and line go, what the host has not fetched goes with them); a name without a record, the list a dropped guest left behind: 'guest repo list remove'; no list: a comment. 'guest drop' keeps the list, this is the act that ends it
 
 **guest repo hold \<guest\>**
 :   Hold what the guest committed before it goes: the guest has a record; then, when it is running (vm-bhyve's run.lock, read at generation time), 'guest repo refs' for every recorded repository and 'guest fetched write' once all are in. 'guest stop' does it first, so 'guest drop' can trust the mark; a guest that is not running cannot be read and gets a comment, no mark
@@ -887,7 +890,7 @@ survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 :   The log sources of the guest with their origin, what 'guest log show' reads: the guest has a record; then 'guest log table'
 
 **guest log show \<guest\> [\<name\>]**
-:   Read the logs of the guest: one 'guest log show \<guest\> \<name\>' for every source 'guest log list' names, each under a line '# == \<name\> (\<kind\> \<value\>) =='. With \<name\> that source alone: the guest has a record and is running, the source is listed for it ('guest log listed'); then 'guest log read' -- the host's vm-bhyve.log read here, any other source over ssh into the guest
+:   Read the logs of the guest: one 'guest log show \<guest\> \<name\>' for every source 'guest log list' names, each under a line '# == \<name\> (\<kind\> \<value\>) =='; the logs the host keeps of the guest's x sessions (session-\<program\>, session-\<program\>.wm: what the session script, xpra attach and the window manager said on the host) are among them. With \<name\> that source alone: the guest has a record and is running, the source is listed for it ('guest log listed'); then 'guest log read' -- the host's vm-bhyve.log read here, any other source over ssh into the guest
 
 **guest hostkey use \<guest\> \<hostkey\>**
 :   Hand an ssh host key of the database to a guest: the guest has a record, the key is kept, and no other guest carries it (a key answers for one guest only); then the binding written into the guest record. The key reaches the guest's /etc/ssh at the next 'guest make' -- a guest that is already built has to be built again to answer with it
@@ -905,7 +908,7 @@ survives the guest: 'guest drop' keeps it, 'guest view drop' removes it.
 :   List the guest records (one line each): name, image, address, created
 
 **guest dump all**
-:   Every guest record as replay lines, one 'guest dump record' per record, no records a comment -- the dump's witness of the guests (image, address, created, own tags); the clone never travels, 'guest make' makes it anew, the host key comes with the bundle
+:   Every guest record as replay lines, one 'guest dump record' per record and per list of repositories a dropped guest left behind, none of either a comment -- the dump's witness of the guests (image, address, created, own tags, repositories); the clone never travels, 'guest make' makes it anew, the host key comes with the bundle
 
 **guest record restore \<guest\> \<image\> \<address\> \<created\>**
 :   A record from a dump, the witness of a guest made elsewhere or before: the name and the address valid; then 'guest record compare' -- no record of that name here: placed; the same record: a comment; one that differs: an error. The record stands for a clone that is NOT here: 'guest drop \<guest\>' lets it go, 'guest make \<image\> \<guest\> \<address\>' makes it anew; a host key placed by import keeps its identity
@@ -1123,6 +1126,9 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 **VM_BAKE_INTERPRETER_help_manual_title**
 :   Interpreter for `help manual title` -- one part of the manual as TEXT
 
+**VM_BAKE_LOG_EVENTS**
+:   How 'guest log' reads the guest's lines in the event store: off, or the command that prints them when the guest's name is appended (qev tail). With a command 'guest log list' names the source events, and 'guest log show \<guest\> events' runs the command on the host, without ssh into the guest; the other sources stay as they are -- they read in the guest and work while the event store is away.
+
 **VM_BAKE_LOG_LINES**
 :   How many lines of each included log file 'guest log show' reads (tail -n); a source's command prints what it prints.
 
@@ -1157,10 +1163,13 @@ All configuration lives in `VM_BAKE_*` variables, layered as `.env/local` (overr
 :   Remote desktop client 'session create rdp' puts into the session script of a Windows guest: xfreerdp3 of net/freerdp3 on the host, called with /v:\<guest\>.\<domain\> /u:\<user\> /cert:tofu /dynamic-resolution +clipboard.
 
 **VM_BAKE_REPO_LOCAL**
-:   The clones' directory under the guest's home: the one place in the view that is NOT the view but the guest's own disk -- the image hangs /var/git there (image view write, a nullfs line in fstab), 'guest view mount' makes the mount point, and 'guest repo add' clones into it over ssh. git writes its objects there, which p9fs cannot take (it refuses to create a read-only file for writing). What lies there goes with the disk: 'guest stop' fetches it first (guest repo hold), 'guest drop' refuses without that mark, and 'guest start' clones what the record lists again (guest repo ensure). A path relative to the home.
+:   The clones' directory under the guest's home: the one place in the view that is NOT the view but the guest's own disk -- the image hangs /var/git there (image view write, a nullfs line in fstab), 'guest view mount' makes the mount point, and 'guest repo add' clones into it over ssh. git writes its objects there, which p9fs cannot take (it refuses to create a read-only file for writing). What lies there goes with the disk: 'guest stop' fetches it first (guest repo hold), 'guest drop' refuses without that mark, and 'guest start' clones what the guest's list of repositories names again (guest repo apply). A path relative to the home.
 
 **VM_BAKE_REPO_VIEWS**
 :   The mirrors' directory under the home, the same path on the host and in every view: 'guest repo add' keeps a bare mirror of each repository a guest gets there (VM_BAKE_REPO_VIEWS/\<name\>, \<name\> the last element of the repository's path), and the template's home line 'template home add \<template\> git/views' hangs it read-only into the views -- the guest clones and pulls from the mirrors and can change nothing in them, not a hook, not a config. A path relative to the home; the host's directory must exist before 'guest start' (guest check homes), 'guest repo add' makes it.
+
+**VM_BAKE_RUNTIME_SIZE**
+:   Size of the runtime directory 'image runtime write' gives every user of a FreeBSD image: a tmpfs on /var/run/user/\<uid\> (the size option of tmpfs(4)), which the user's ssh sessions get as XDG_RUNTIME_DIR. It holds sockets and small state of programs (xpra), not data.
 
 **VM_BAKE_SSH_PORT**
 :   Port sshd listens on in every guest baked from here (image ssh write). 2222 because the host's pf passes TCP from the host into the guest network only on its service ports (br0_services in /etc/pf.conf), and 22 is not among them; change it together with pf.

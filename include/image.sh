@@ -355,6 +355,7 @@ ___image_burn1() {
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image root lock $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image doas write $(sq "$1")"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image ssh write $(sq "$1")"
+	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" image runtime write $(sq "$1")"
 }
 
 #@help __image_close1
@@ -533,7 +534,7 @@ __image_check_pins0() {
 
 #@help __image_check_pins_builder0
 # @command image check pins builder
-# @summary The builder branch of 'image check pins' (VM_BAKE_BAKE_IN=builder): every one of the twenty-six content terminals is pinned to the builder's ssh line as 'image builder use' spells it now (the pins read at generation time from the environment, VM_BAKE_INTERPRETER_<terminal>) -- a comment line, else an error line naming the strays and 'image builder use'
+# @summary The builder branch of 'image check pins' (VM_BAKE_BAKE_IN=builder): every one of the twenty-seven content terminals is pinned to the builder's ssh line as 'image builder use' spells it now (the pins read at generation time from the environment, VM_BAKE_INTERPRETER_<terminal>) -- a comment line, else an error line naming the strays and 'image builder use'
 # @group   image
 # @internal
 # @see     image check pins
@@ -550,12 +551,12 @@ __image_check_pins_builder0() {
 	local key="$VM_BAKE_HOST_KEY" f="" ssh="" pin="" bad=""
 	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	ssh="ssh -p $VM_BAKE_SSH_PORT -i ${key%.pub} -o UserKnownHostsFile=$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 $VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS doas sh"
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_runtime_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		eval "pin=\${VM_BAKE_INTERPRETER_$f:-}"
 		test "$pin" = "$ssh" || bad="$bad $f"
 	done
 	if test -z "$bad"; then
-		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'image check pins: the twenty-six content terminals are pinned into the builder'"
+		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" comment 'image check pins: the twenty-seven content terminals are pinned into the builder'"
 	else
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" error $(sq "image check pins: VM_BAKE_BAKE_IN is builder, but these content terminals are not pinned to the builder's ssh line:$bad -- run 'image builder use' again (a pull that brings a new content terminal leaves it on the profile's pin)")"
 	fi
@@ -573,7 +574,7 @@ __image_check_pins_builder0() {
 #@end
 __image_check_pins_host0() {
 	local f="" pin="" bad=""
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_runtime_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		eval "pin=\${VM_BAKE_INTERPRETER_$f:-}"
 		case "$pin" in "ssh "*) bad="$bad $f" ;; esac
 	done
@@ -602,7 +603,7 @@ ___image_builder_use0() {
 	case "$key" in "~/"*) eval "key=~$VM_BAKE_OWNER${key#\~}" ;; esac
 	ssh="ssh -p $VM_BAKE_SSH_PORT -i ${key%.pub} -o UserKnownHostsFile=$VM_BAKE_BASE/.tmp/known_hosts.$VM_BAKE_BUILDER -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 $VM_BAKE_BUILDER_USER@$VM_BAKE_BUILDER_ADDRESS doas sh"
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" setenv VM_BAKE_BAKE_IN builder"
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_runtime_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" setintp $f $(sq "$ssh")"
 	done
 }
@@ -617,7 +618,7 @@ ___image_builder_use0() {
 ___image_builder_leave0() {
 	local f=""
 	printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" setenv VM_BAKE_BAKE_IN host"
-	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_pkg_report image_cache_unmount image_disk_unmount; do
+	for f in image_disk_mount image_cache_mount_builder image_keys_write image_pkg_base image_repo_write image_boot_write image_pkg_install image_pkgfile_add image_port_build image_port_install image_rc_write image_zone_write image_ntp_write image_print_write image_log_write image_env_write image_daemon_write image_file_write image_user_make image_view_write image_root_lock image_doas_write image_ssh_write image_runtime_write image_pkg_report image_cache_unmount image_disk_unmount; do
 		printf '%s\n' "\"\$VM_BAKE_CONTEXT_SCRIPT\" unsetintp $f"
 	done
 }
@@ -1473,6 +1474,45 @@ _image_doas_write1() {
 	else
 		emit_note "image $name: no doas in the template, no escalation"
 	fi
+}
+
+#@help _image_runtime_write1
+# @command image runtime write <image>
+# @summary Act terminal (root, host or builder): every user of the template (read at generation time) gets a runtime directory of their own on the guest's disk, /var/run/user/<uid> -- mode 700, the user's, a tmpfs of VM_BAKE_RUNTIME_SIZE by a line in fstab (failok: without it the directory on the disk serves), so it is empty at every boot -- and sshd hands its path to each of their sessions as XDG_RUNTIME_DIR (a Match User block with SetEnv at the end of sshd_config: it reaches the commands of a session without a login shell too, which profile.d does not). Programs keep their sockets there; the home may be a view, and p9fs makes no socket (xpra, 30.11.). screen keeps its sockets under the home (~/.screen) and, with no socket made, starts nothing and says nothing (screen -dm, exit 0; 1.12.): the same line hands it SCREENDIR, the directory screen in the runtime directory, which screen makes itself. Not pam_xdg: it removes the directory when the last login ends, under a session that screen keeps running. After 'image ssh write': a Match block holds to the end of the file. No users: a note
+# @group   image
+# @internal
+# @see     image burn
+# @see     image user make
+# @see     image ssh write
+# @see     session create x
+# @env     VM_BAKE_IMAGE_DIR  the image's directory
+# @env     VM_BAKE_RUNTIME_SIZE  the size of a user's runtime directory
+# @env     VM_BAKE_TEMPLATE_DIR  the awk program template/awk/template-table.awk
+#@end
+_image_runtime_write1() {
+	local name="$1" mnt="$VM_BAKE_IMAGE_DIR/$1/mnt" t="" cur="" chain="" p="" n=0 lines="" line="" u="" s="" uid=""
+	IFS= read -r t 2>/dev/null < "$VM_BAKE_BASE/image/$1/template" || t=empty
+	cur=$t
+	while test "$cur" != empty && test "$n" -lt 32; do
+		chain="$cur${chain:+ $chain}"
+		IFS= read -r p 2>/dev/null < "$VM_BAKE_BASE/template/$cur/parent" || p=empty
+		cur=$p; n=$((n + 1))
+	done
+	lines=$(awk -v base="$VM_BAKE_BASE" -v family=user -v chain="empty${chain:+ $chain}" -v plain=1 -f "$VM_BAKE_TEMPLATE_DIR/awk/template-table.awk")
+	test -n "$lines" || { emit_note "image $name: the template lists no users, no runtime directory"; return 0; }
+	printf '%s\n' "test -f '$mnt/etc/ssh/sshd_config' || { printf '# Error: no sshd_config in the image (image ssh write first)\\n' >&2; exit 1; }"
+	IFS='
+'; set -- $lines; IFS='
+'
+	for line; do
+		u=${line%% *}; s=${line#* }; uid=$s
+		test "$s" != host || uid=$(id -u "$u" 2>/dev/null || true)
+		printf '%s\n' "g=\$(awk -F: -v u=$(sq "$u") '\$1 == u { print \$4 }' '$mnt/etc/passwd'); test -n \"\$g\" || { printf '# Error: no user %s in the image (image user make first)\\n' $(sq "$u") >&2; exit 1; }"
+		printf '%s\n' "install -d -m 755 '$mnt/var/run/user' && install -d -m 700 -o $(sq "$uid") -g \"\$g\" '$mnt/var/run/user/$uid' || exit 1"
+		printf '%s\n' "grep -q '^tmpfs[[:space:]]/var/run/user/$uid[[:space:]]' '$mnt/etc/fstab' || printf 'tmpfs\\t/var/run/user/%s\\ttmpfs\\trw,uid=%s,gid=%s,mode=700,size=%s,failok\\t0 0\\n' $(sq "$uid") $(sq "$uid") \"\$g\" $(sq "$VM_BAKE_RUNTIME_SIZE") >> '$mnt/etc/fstab' || exit 1"
+		printf '%s\n' "grep -qx 'Match User $u' '$mnt/etc/ssh/sshd_config' || printf '\\nMatch User %s\\n\\tSetEnv XDG_RUNTIME_DIR=/var/run/user/%s SCREENDIR=/var/run/user/%s/screen\\n' $(sq "$u") $(sq "$uid") $(sq "$uid") >> '$mnt/etc/ssh/sshd_config' || exit 1"
+		printf '%s\n' "printf '# image %s: runtime directory /var/run/user/%s of %s (tmpfs %s), XDG_RUNTIME_DIR and SCREENDIR in its ssh sessions\\n' '$name' $(sq "$uid") $(sq "$u") $(sq "$VM_BAKE_RUNTIME_SIZE") >&2"
+	done
 }
 
 #@help _image_ssh_write1

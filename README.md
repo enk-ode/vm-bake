@@ -50,6 +50,11 @@ the report of its records written into the view at every start), sessions
 the bundle of ssh host keys, package files, dowries and home seeds, sealed
 to the dump).
 
+vm-bake is a prototype and one building block of a larger model: a
+computer that can show what happened on it. `docs/VISION.md` describes the
+idea, the chain of trust and where the work stands; the focus today is
+correctness, integrity, privacy and security, not speed or convenience.
+
 Documentation: `docs/TUTORIAL_QUICKSTART.md` (install, the database, pins
 and traces), one tutorial per way (`docs/TUTORIAL_FREEBSD.md`,
 `docs/TUTORIAL_DEBIAN.md`, `docs/TUTORIAL_OPENBSD.md`,

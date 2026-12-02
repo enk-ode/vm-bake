@@ -1,0 +1,2 @@
+64m
+# @summary Size of the runtime directory 'image runtime write' gives every user of a FreeBSD image: a tmpfs on /var/run/user/<uid> (the size option of tmpfs(4)), which the user's ssh sessions get as XDG_RUNTIME_DIR. It holds sockets and small state of programs (xpra), not data.

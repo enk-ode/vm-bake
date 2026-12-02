@@ -360,6 +360,31 @@ reads that text), combine the two exit codes.
 
 ## 6 Interpreters and pins
 
+The arrangement is that of man(1), and as old: `man` produces a text and
+hands it to a pager, and the environment names the pager (`MANPAGER`,
+`PAGER`). One page, three pagers:
+
+    man ls                             # less shows it, screen by screen
+    MANPAGER=cat man ls                # the text as man produced it, nothing interprets it
+    MANPAGER='col -b | lpr' man ls     # the same text goes to the printer
+
+`man` is the same program in all three lines and knows nothing of
+screens or printers; what becomes of its text is the pager's business.
+(`col -b` takes out the overstriking a terminal shows as bold; the print
+system makes the page from the plain text.)
+
+A function of vm-bake produces a text and hands it to an interpreter, and
+the environment names the interpreter (`VM_BAKE_INTERPRETER_<name>`).
+One function, three interpreters:
+
+    vm-bake setintp <name> sh           # the text is run
+    vm-bake setintp <name> cat          # the text as the function produced it, nothing runs it
+    vm-bake setintp <name> 'sudo sh'    # the same text is run as root
+
+The function is the same in all three lines and knows nothing of
+privileges or of where its text is run; that is the interpreter's
+business.
+
 The interpreter of a call is found in this order (`pin_of`):
 
 1. `VM_BAKE_INTERPRETER_<name><arity>`, the pin of one arity;

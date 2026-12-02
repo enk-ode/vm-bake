@@ -115,9 +115,11 @@ fast-forward, signing if it signs:
 every repository first (`guest repo hold`): the commits are fetched while
 the guest still answers, and the mark is written that `guest drop`
 trusts -- a guest with unfetched commits is not dropped (`guest drop
-unfetched` gives them up). A guest on a fresh image gets its clones back
-at `guest start` (`guest repo ensure`). To refresh a mirror after the host
-committed, `guest repo add` again; the guest then pulls from it.
+unfetched` gives them up). The list of repositories outlives `guest
+drop`: a guest made anew under its name gets its clones back at `guest
+start` (`guest repo apply`, which you can also run yourself); `guest repo
+truncate` ends the list. To refresh a mirror after the host committed,
+`guest repo add` again; the guest then pulls from it.
 
 ## The data disk
 
